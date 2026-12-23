@@ -903,7 +903,7 @@ namespace Vitals
                     var bus = hub.Pick(Role.BusClock);
                     if (bus != null && !float.IsNaN(bus.Value) && R.Height > Theme.F(150)) right = null;
                 }
-                top = Math.Max(top, type == SensorType.Clock ? 1000 : 100);
+                top = type == SensorType.Clock ? Math.Max(1000, top * 1.1f) : 100;    // clocks: room above the fastest seen
                 var area = new RectangleF(R.X + Theme.F(14), R.Y + Theme.F(42), R.Width - Theme.F(28), R.Height - Theme.F(70));
                 int rows = count > 48 && area.Height > Theme.F(90) ? 2 : 1;
                 int perRow = (count + rows - 1) / rows;

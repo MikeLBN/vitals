@@ -18,7 +18,7 @@ main{padding:20px 24px 40px;max-width:1500px;margin:0 auto}
 .card{background:var(--panel);border-radius:12px;padding:12px 14px;min-height:150px;position:relative;overflow:hidden}
 .card h2{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .sub{color:var(--text3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gauge{display:block;margin:2px auto 0;width:118px;height:82px}
+.gauge{display:block;margin:2px auto 0;width:118px;height:92px}
 .gauge .num{font-size:24px;font-weight:600;fill:var(--text)}
 .gauge .unit{font-size:12px;fill:var(--text2)}
 .big{font-size:26px;font-weight:600}
@@ -156,7 +156,7 @@ function render() {
     if (g[0] == "MemLoad" && byId[picks.MemUsed] && byId[picks.MemTotal]) sub = fmt(byId[picks.MemUsed]) + " of " + fmt(byId[picks.MemTotal]);
     if (g[0] == "Battery" && byId[picks.PowerState]) sub = byId[picks.PowerState].text || sub;
     html.push('<div class="card"><h2>' + esc(g[1]) + '</h2><div class="sub">' + esc(sub) + '</div>' +
-      '<svg class="gauge" viewBox="0 0 118 82"><path d="' + a.track + '" stroke="#262b35" stroke-width="9" fill="none" stroke-linecap="round"/>' +
+      '<svg class="gauge" viewBox="0 0 118 92"><path d="' + a.track + '" stroke="#262b35" stroke-width="9" fill="none" stroke-linecap="round"/>' +
       (a.value ? '<path d="' + a.value + '" stroke="' + fc[1] + '" stroke-width="9" fill="none" stroke-linecap="round"/>' : "") +
       '<text x="59" y="60" text-anchor="middle" class="num">' + esc(p[0]) + '</text><text x="59" y="76" text-anchor="middle" class="unit">' + esc(p[1]) + '</text></svg></div>');
   });
