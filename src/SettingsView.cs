@@ -41,7 +41,7 @@ namespace Vitals
             url.Text = cfg.lhmUrl;
             var test = new DarkButton("Test connection");
             Label("Address", true);
-            Label("Libre Hardware Monitor's Remote Web Server. Port 8085 unless you changed it there.", false);
+            Label("Libre Hardware Monitor's Remote Web Server. If nothing answers there, Vitals also tries 127.0.0.1 and this PC's own network addresses on the same port, so the default usually works.", false);
             Place(url, 0);
             Place(test, url.Width + Theme.S(10), true);
             lhmStatus = Label("", false);
@@ -72,7 +72,7 @@ namespace Vitals
             Steps("How to set up Libre Hardware Monitor (once)",
                 "1.  Download Libre Hardware Monitor from its GitHub page (github.com/LibreHardwareMonitor/LibreHardwareMonitor › Releases), unzip it and start LibreHardwareMonitor.exe. Click Yes when Windows asks for administrator rights. If it asks to install PawnIO, click OK: it needs that driver for temperatures and fans.\n" +
                 "2.  In Libre Hardware Monitor's menu bar, click Options › Remote Web Server › Run, so Run has a check mark.\n" +
-                "3.  To see the port, click Options › Remote Web Server › Interface / Port. 8085 is the default; if you use another port, type the same address above, such as http://localhost:9000.\n" +
+                "3.  Options › Remote Web Server › Interface / Port shows where it listens. 8085 is the default port. If you use another port, type it above, such as http://localhost:9000. The interface can be any of this PC's addresses: Vitals finds it.\n" +
                 "4.  If Windows Firewall asks about Libre Hardware Monitor, Vitals only needs it on this PC, so you can click Cancel.\n" +
                 "5.  To have it always running: tick Options › Run On Windows Startup, Options › Start Minimized and Options › Minimize To Tray.");
 
@@ -157,7 +157,7 @@ namespace Vitals
             if (lhmStatus == null || !Visible) return;
             string t; Color c;
             if (!hub.Cfg.lhmEnabled) { t = "Off. Vitals is showing Windows data only."; c = Theme.Text3; }
-            else if (hub.Lhm.Connected) { t = "Connected · " + hub.Lhm.SensorCount + " sensors from Libre Hardware Monitor"; c = Theme.Good; }
+            else if (hub.Lhm.Connected) { t = "Connected at " + (hub.Lhm.ActiveUrl ?? hub.Lhm.DataUrl).Replace("/data.json", "") + " · " + hub.Lhm.SensorCount + " sensors from Libre Hardware Monitor"; c = Theme.Good; }
             else { t = hub.Lhm.Error ?? "Not connected"; c = Theme.Warn; }
             if (lhmStatus.Text != t) lhmStatus.Text = t;
             lhmStatus.ForeColor = c;

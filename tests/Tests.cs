@@ -38,6 +38,8 @@ namespace Vitals
             Section("data.json, newer style (number values)"); LhmTests("lhm-new.json");
             Section("data.json, 0.9.2-0.9.4 style (no hardware ids, text values only)"); LhmTests("lhm-0.9.4.json");
             Section("A real data.json from Libre Hardware Monitor 0.9.6 on the build machine"); RealTests();
+            Section("A real laptop's data.json (current Libre Hardware Monitor, anonymized)"); LaptopTests();
+            Section("Finding Libre Hardware Monitor on this PC's own address"); DiscoveryTests();
             Section("History"); HistoryTests();
             Section("Updates"); UpdateTests();
             Section("Windows counters on this machine"); WindowsTests();
@@ -136,6 +138,70 @@ namespace Vitals
             var total = list.Find(r => r.Name == "CPU Total");
             Check(total != null && total.Kind == HardwareKind.Cpu && !float.IsNaN(total.Value), "CPU Total with a value");
             Check(list.Exists(r => r.Kind == HardwareKind.Memory) && list.Exists(r => r.Kind == HardwareKind.Network), "memory and network hardware");
+        }
+
+        static void LaptopTests()
+        {
+            var list = Fixture("lhm-laptop.json");
+            Check(list.Count == 183, "sensors: " + list.Count);
+            Check(!list.Exists(r => r.Name != r.Name.Trim() || r.Name.Length == 0), "names without stray spaces");
+            var hub = new Hub(new Config());
+            hub.Apply(list, 0);
+            var t = hub.Pick(Role.CpuTemp);
+            Check(t != null && t.Name == "CPU Package" && Math.Abs(t.Value - 49) < 0.01, "CPU temperature = CPU Package 49 °C");
+            var g = hub.Pick(Role.GpuLoad);
+            Check(g != null && g.Name == "D3D 3D", "integrated GPU load = D3D 3D: " + (g == null ? "-" : g.Name));
+            var p = hub.Pick(Role.CpuPower);
+            Check(p != null && p.Name == "CPU Package", "CPU power = CPU Package");
+            Check(hub.Pick(Role.Battery) != null, "battery");
+            var dimm = list.Find(r => r.Name == "DIMM #2");
+            Check(dimm != null && float.IsNaN(dimm.Value), "\" °C\" (no value) reads as no value");
+        }
+
+        static void DiscoveryTests()
+        {
+            var own = LhmClient.OwnAddresses();
+            Console.WriteLine("         this PC's addresses: " + string.Join(", ", own.ToArray()));
+            if (own.Count == 0) { Check(false, "no IPv4 address on this machine"); return; }
+            // Libre Hardware Monitor with its Interface set to the PC's network address: localhost gets no answer
+            string ip = own[0];
+            var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add("http://" + ip + ":18085/");
+            try { listener.Start(); }
+            catch (Exception ex) { Check(false, "couldn't start a test server on " + ip + ": " + ex.Message); return; }
+            string json = File.ReadAllText(Path.Combine(Dir, "data", "lhm-laptop.json"), Encoding.UTF8);
+            var server = new Thread(() =>
+            {
+                try
+                {
+                    while (listener.IsListening)
+                    {
+                        var ctx = listener.GetContext();
+                        byte[] b = Encoding.UTF8.GetBytes(ctx.Request.Url.AbsolutePath == "/data.json" ? json : "<html>LHM</html>");
+                        ctx.Response.ContentType = ctx.Request.Url.AbsolutePath == "/data.json" ? "application/json" : "text/html";
+                        ctx.Response.OutputStream.Write(b, 0, b.Length);
+                        ctx.Response.Close();
+                    }
+                }
+                catch { }
+            });
+            server.IsBackground = true;
+            server.Start();
+            try
+            {
+                var c = new LhmClient { BaseUrl = "http://localhost:18085" };
+                Check(c.Candidates().Contains("http://127.0.0.1:18085/data.json") && c.Candidates().Contains("http://" + ip + ":18085/data.json"), "looks at 127.0.0.1 and " + ip);
+                var list = new List<Reading>();
+                var sw = Stopwatch.StartNew();
+                c.Collect(list);
+                Check(c.Connected && list.Count == 183, "found it at " + c.ActiveUrl + " in " + sw.ElapsedMilliseconds + " ms (" + (c.Error ?? "ok") + ")");
+                list.Clear(); c.Collect(list);
+                Check(c.Connected && list.Count == 183 && c.ActiveUrl == "http://" + ip + ":18085/data.json", "keeps using that address");
+                var c2 = new LhmClient { BaseUrl = "http://localhost:18086" };
+                c2.Collect(list = new List<Reading>());
+                Check(!c2.Connected && c2.Error != null && c2.Error.Contains("127.0.0.1:18086"), "nothing there: says where it looked: " + c2.Error);
+            }
+            finally { listener.Stop(); }
         }
 
         static void HistoryTests()

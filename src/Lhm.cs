@@ -23,7 +23,7 @@ namespace Vitals
         public LhmClient() { Error = "Not checked yet"; }
 
         /// <summary>Forget the backoff so the next round tries straight away (after settings change or "Try again").</summary>
-        public void RetryNow() { nextTry = DateTime.MinValue; }
+        public void RetryNow() { nextTry = DateTime.MinValue; ActiveUrl = null; }
 
         public string DataUrl
         {
@@ -38,30 +38,119 @@ namespace Vitals
             }
         }
 
-        /// <summary>Reads all sensors. When Libre Hardware Monitor can't be reached, waits 5 s before the next try
+        /// <summary>The address that answered last (the one in Settings, 127.0.0.1 or one of this PC's own addresses).</summary>
+        public string ActiveUrl { get; private set; }
+
+        /// <summary>Where to look: the address in Settings, then 127.0.0.1 and each of this PC's own IPv4 addresses on the
+        /// same port. Libre Hardware Monitor's Interface / Port setting can tie its web server to one network address,
+        /// and then "localhost" gets no answer.</summary>
+        public List<string> Candidates()
+        {
+            var l = new List<string>();
+            string conf = DataUrl;
+            l.Add(conf);
+            int port = 8085; string path = "/data.json";
+            Uri u;
+            if (Uri.TryCreate(conf, UriKind.Absolute, out u)) { port = u.Port; path = u.AbsolutePath; }
+            Add(l, "http://127.0.0.1:" + port + path);
+            foreach (var ip in OwnAddresses()) Add(l, "http://" + ip + ":" + port + path);
+            return l;
+        }
+
+        static void Add(List<string> l, string url) { foreach (var x in l) if (string.Equals(x, url, StringComparison.OrdinalIgnoreCase)) return; l.Add(url); }
+
+        /// <summary>This PC's IPv4 addresses, those of adapters with a gateway (the main network) first.</summary>
+        public static List<string> OwnAddresses()
+        {
+            var first = new List<string>(); var rest = new List<string>();
+            try
+            {
+                foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                    var props = ni.GetIPProperties();
+                    bool gw = props.GatewayAddresses.Count > 0;
+                    foreach (var a in props.UnicastAddresses)
+                        if (a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address))
+                            (gw ? first : rest).Add(a.Address.ToString());
+                }
+            }
+            catch { }
+            first.AddRange(rest);
+            return first;
+        }
+
+        /// <summary>Reads all sensors. Keeps using the address that answered; if it stops answering (for example after the
+        /// PC got a new address), looks again. When Libre Hardware Monitor can't be found, waits 5 s before the next try,
         /// so a stopped LHM costs nothing.</summary>
         public void Collect(List<Reading> into)
         {
             if (DateTime.UtcNow < nextTry) return;
+            string tried = null;
+            if (ActiveUrl != null)
+            {
+                if (TryRead(ActiveUrl, 3000, into)) return;
+                tried = ActiveUrl;
+            }
+            string auth = null, noSensors = null;
+            var looked = new List<string>();
+            foreach (var url in Candidates())
+            {
+                if (url == tried) { looked.Add(HostOf(url)); continue; }
+                if (TryRead(url, url == DataUrl ? 2500 : 1200, into)) return;
+                looked.Add(HostOf(url));
+                if (lastAuth && auth == null) auth = url;
+                if (lastNoSensors && noSensors == null) noSensors = Error;
+            }
+            Connected = false;
+            ActiveUrl = null;
+            if (auth != null) Error = "Libre Hardware Monitor at " + auth.Replace("/data.json", "") + " asks for a user name and password (Authentication is on in its Remote Web Server). Put the same ones under Sign-in.";
+            else if (noSensors != null) Error = noSensors;
+            else Error = "Libre Hardware Monitor didn't answer at " + string.Join(", ", looked.ToArray()) + ". Is it running, with Options › Remote Web Server › Run ticked?";
+            nextTry = DateTime.UtcNow.AddSeconds(5);
+        }
+
+        static string HostOf(string url)
+        {
+            Uri u;
+            return Uri.TryCreate(url, UriKind.Absolute, out u) ? u.Host + ":" + u.Port : url;
+        }
+
+        bool lastAuth, lastNoSensors;
+
+        bool TryRead(string url, int timeoutMs, List<Reading> into)
+        {
+            lastAuth = lastNoSensors = false;
+            int before = into.Count;
             try
             {
-                string json = Fetch(DataUrl, 1500);
-                int before = into.Count;
+                string json = Fetch(url, timeoutMs);
                 Parse(json, into);
                 SensorCount = into.Count - before;
-                if (SensorCount == 0) throw new Exception("Libre Hardware Monitor answered at " + DataUrl + ", but Vitals found no sensors in its answer. " + Answer());
+                if (SensorCount == 0)
+                {
+                    lastNoSensors = true;
+                    throw new Exception("Libre Hardware Monitor answered at " + url + ", but Vitals found no sensors in its answer. " + Answer());
+                }
                 Connected = true;
+                ActiveUrl = url;
                 Error = null;
+                return true;
             }
             catch (Exception ex)
             {
-                Connected = false;
-                Error = Describe(ex);
-                nextTry = DateTime.UtcNow.AddSeconds(5);
+                if (into.Count > before) into.RemoveRange(before, into.Count - before);
+                var we = ex as WebException;
+                var hr = we != null ? we.Response as HttpWebResponse : null;
+                lastAuth = hr != null && hr.StatusCode == HttpStatusCode.Unauthorized;
+                if (ex is FormatException) lastNoSensors = true;
+                Error = Describe(ex, url);
+                return false;
             }
         }
 
-        string Describe(Exception ex)
+        string Describe(Exception ex, string url)
         {
             var we = ex as WebException;
             if (we != null)
@@ -69,12 +158,12 @@ namespace Vitals
                 var hr = we.Response as HttpWebResponse;
                 if (hr != null && hr.StatusCode == HttpStatusCode.Unauthorized) return "Libre Hardware Monitor asks for a user name and password (Authentication is on).";
                 if (hr != null) return "Libre Hardware Monitor answered " + (int)hr.StatusCode + " " + hr.StatusDescription + ".";
-                if (we.Status == WebExceptionStatus.ConnectFailure) return "Nothing answers at " + BaseUrl + ". Is Libre Hardware Monitor running with its Remote Web Server on?";
-                if (we.Status == WebExceptionStatus.Timeout) return "Libre Hardware Monitor didn't answer in time.";
-                if (we.Status == WebExceptionStatus.NameResolutionFailure) return "The address " + BaseUrl + " couldn't be found.";
+                if (we.Status == WebExceptionStatus.ConnectFailure) return "Nothing answers at " + url + ".";
+                if (we.Status == WebExceptionStatus.Timeout) return "No answer in time from " + url + ".";
+                if (we.Status == WebExceptionStatus.NameResolutionFailure) return "The address " + url + " couldn't be found.";
                 return we.Message;
             }
-            if (ex is FormatException) return "The answer from " + DataUrl + " isn't Libre Hardware Monitor data. " + Answer();
+            if (ex is FormatException) return "The answer from " + url + " isn't Libre Hardware Monitor data. " + Answer();
             return ex.Message;
         }
 
@@ -152,7 +241,8 @@ namespace Vitals
                 var r = new Reading();
                 r.Source = "lhm";
                 r.Id = "lhm:" + sensorId;
-                r.Name = Json.Str(n, "Text") ?? sensorId;
+                r.Name = (Json.Str(n, "Text") ?? sensorId).Trim();
+                if (r.Name.Length == 0) r.Name = sensorId;
                 r.Type = Units.ParseType(Json.Str(n, "Type"));
                 if (r.Type == SensorType.Other) r.Type = GuessType(sensorId);
                 string ownHw = HardwareOf(sensorId);

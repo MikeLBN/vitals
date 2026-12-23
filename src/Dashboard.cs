@@ -115,7 +115,7 @@ namespace Vitals
             AddGauge(gauges, Role.CpuLoad, "CPU", true);
             AddGauge(gauges, Role.CpuTemp, "CPU temperature", true);
             AddGauge(gauges, Role.GpuLoad, "GPU", false);
-            AddGauge(gauges, Role.GpuTemp, "GPU temperature", hub.Pick(Role.GpuLoad) != null);
+            AddGauge(gauges, Role.GpuTemp, "GPU temperature", hub.Pick(Role.GpuLoad) != null && !hub.Lhm.Connected);
             AddGauge(gauges, Role.MemLoad, "Memory", true);
             AddGauge(gauges, Role.GpuMemLoad, "GPU memory", false);
             AddGauge(gauges, Role.CpuPower, "CPU power", false);
@@ -311,7 +311,7 @@ namespace Vitals
 
             string Sub(Hub hub, Sensor s)
             {
-                if (s == null) return Role == Role.CpuTemp || Role == Role.GpuTemp ? "needs Libre Hardware Monitor" : "";
+                if (s == null) return (Role == Role.CpuTemp || Role == Role.GpuTemp) && !hub.Lhm.Connected ? "needs Libre Hardware Monitor" : "";
                 switch (Role)
                 {
                     case Role.CpuLoad:

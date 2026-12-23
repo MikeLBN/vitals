@@ -31,7 +31,7 @@ Without Libre Hardware Monitor, Vitals still shows everything Windows provides.
 
 1. Download Libre Hardware Monitor from https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases, unzip it and start `LibreHardwareMonitor.exe`. Click **Yes** when Windows asks for administrator rights. If it asks to install **PawnIO**, click **OK**: it needs that driver for temperatures and fans.
 2. In Libre Hardware Monitor's menu bar, click **Options › Remote Web Server › Run**, so **Run** has a check mark.
-3. To see the port, click **Options › Remote Web Server › Interface / Port**. It's 8085 unless you changed it. If you use another port, open Vitals' **Settings** and type the same address, such as `http://localhost:9000`.
+3. **Options › Remote Web Server › Interface / Port** shows where it listens. The port is 8085 unless you changed it; if you use another port, open Vitals' **Settings** and type it, such as `http://localhost:9000`. The interface can be any of this PC's addresses: when nothing answers at the address in Settings, Vitals also tries `127.0.0.1` and each of this PC's own network addresses on the same port, and keeps using the one that answers (it looks again if that one stops, for example after the PC gets a new address).
 4. If Windows Firewall asks about Libre Hardware Monitor, Vitals only needs it on this PC, so you can click **Cancel**.
 5. To keep it running: tick **Options › Run On Windows Startup**, **Options › Start Minimized** and **Options › Minimize To Tray**.
 
