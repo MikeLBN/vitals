@@ -13,10 +13,13 @@ namespace Vitals
         public event EventHandler Changed;          // something to save
         public event EventHandler DisplayChanged;   // units / history changed: redraw
         public event Action<UpdateInfo> UpdateFound;
+        public event Action<LhmInstall, LhmRelease> LhmUpdateFound;   // a newer Libre Hardware Monitor is out
+        public event EventHandler LhmUpdateClicked;
         public event EventHandler ShareChanged;     // sharing turned on or off, or a new port
         public event EventHandler LayoutReset;
 
-        readonly Label lhmStatus, updStatus, shareStatus;
+        readonly Label lhmStatus, updStatus, shareStatus, lhmUpdStatus;
+        readonly DarkButton lhmUpdate;
         readonly Field url, user, pass;
         int y;
         const int ColW = 720;
@@ -200,8 +203,23 @@ namespace Vitals
             page.Click += delegate { Updater.OpenInBrowser(Updater.ReleasesUrl); };
             check.Click += delegate { CheckForUpdates(true); };
 
+            if (!hub.IsRemote)
+            {
+                Label("Libre Hardware Monitor", true);
+                lhmUpdStatus = Label("Vitals checks its version together with its own.", false);
+                lhmUpdate = new DarkButton("Update Libre Hardware Monitor") { Enabled = false };
+                var lhmPage = new DarkButton("Open its releases page");
+                Place(lhmUpdate, 0);
+                Place(lhmPage, lhmUpdate.Width + Theme.S(10), true);
+                y += Theme.S(4);
+                lhmUpdate.Click += delegate { if (lhmUpdate.Enabled && LhmUpdateClicked != null) LhmUpdateClicked(this, EventArgs.Empty); };
+                lhmPage.Click += delegate { Updater.OpenInBrowser(LhmUpdate.ReleasesUrl); };
+                Label("The update downloads the official release from " + LhmUpdate.ReleasesUrl.Replace("https://", "") + ", checks it, closes Libre Hardware Monitor, " +
+                      "replaces its files in the same folder (its settings stay) and starts it again. It runs as administrator, so Windows asks for permission once.", false);
+            }
+
             var auto = new Toggle { Checked = cfg.autoUpdateCheck };
-            Row("Check automatically", "When Vitals starts and every 12 hours. A button appears in the top bar when there's a new version; nothing installs without your click.", auto);
+            Row("Check automatically", "When Vitals starts and every 12 hours, for Vitals and for Libre Hardware Monitor. A button appears in the top bar when there's a new version; nothing installs without your click.", auto);
             auto.Changed += delegate { cfg.autoUpdateCheck = auto.Checked; Save(); };
 
             Label("Updates come from the public releases at " + Updater.ReleasesUrl.Replace("https://", "") + ". No GitHub account or token is needed, and only the version check goes to GitHub.", false);
@@ -265,15 +283,28 @@ namespace Vitals
         public void CheckForUpdates(bool show)
         {
             string tok = Config.Unprotect(hub.Cfg.updateToken);    // only from older versions, used if the public check finds nothing
-            if (show) { updStatus.Text = "Checking…"; updStatus.ForeColor = Theme.Text2; }
+            bool lhm = !hub.IsRemote && hub.Cfg.lhmEnabled;          // windows that watch another PC skip Libre Hardware Monitor
+            string remembered = hub.Cfg.lhmExe;
+            if (show) { updStatus.Text = "Checking…"; updStatus.ForeColor = Theme.Text2; if (lhm) { lhmUpdStatus.Text = "Checking…"; lhmUpdStatus.ForeColor = Theme.Text2; } }
             var t = new Thread(() =>
             {
                 UpdateInfo u = null; string err = null;
                 try { u = Updater.Check(tok); } catch (Exception ex) { err = ex.Message; }
+                LhmInstall li = null; LhmRelease lr = null; string lerr = null;
+                if (lhm)
+                {
+                    try
+                    {
+                        li = LhmUpdate.Find(string.IsNullOrEmpty(remembered) ? null : remembered);
+                        if (li != null) lr = LhmUpdate.Latest(li.DotNet);
+                    }
+                    catch (Exception ex) { lerr = ex.Message; }
+                }
                 try
                 {
                     BeginInvoke(new Action(() =>
                     {
+                        if (lhm) ShowLhm(li, lr, lerr, show);
                         if (err != null) { if (show) { updStatus.Text = err; updStatus.ForeColor = Theme.Warn; } return; }
                         if (u.IsNewer)
                         {
@@ -288,6 +319,39 @@ namespace Vitals
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        void ShowLhm(LhmInstall li, LhmRelease lr, string err, bool show)
+        {
+            if (li != null && li.Exe != hub.Cfg.lhmExe) { hub.Cfg.lhmExe = li.Exe; Save(); }
+            lhmUpdate.Enabled = false;
+            lhmUpdate.Invalidate();
+            if (li == null)
+            {
+                if (show) { lhmUpdStatus.Text = "Libre Hardware Monitor isn't running, so Vitals can't tell which version you have. Start it, then check again."; lhmUpdStatus.ForeColor = Theme.Text2; }
+                return;
+            }
+            string have = li.VersionText + " in " + li.Dir;
+            if (err != null) { if (show) { lhmUpdStatus.Text = "You have " + have + ". " + err; lhmUpdStatus.ForeColor = Theme.Warn; } return; }
+            if (LhmUpdate.IsNewer(lr, li))
+            {
+                lhmUpdStatus.Text = lr.Tag + " is out (you have " + have + ").";
+                lhmUpdStatus.ForeColor = Theme.Good;
+                lhmUpdate.Enabled = true;
+                lhmUpdate.Invalidate();
+                if (LhmUpdateFound != null) LhmUpdateFound(li, lr);
+            }
+            else { lhmUpdStatus.Text = "You have the newest version (" + have + ")."; lhmUpdStatus.ForeColor = Theme.Text2; }
+        }
+
+        /// <summary>After an update (or when it didn't work): what Settings says about Libre Hardware Monitor.</summary>
+        public void LhmUpdateDone(string text, bool ok)
+        {
+            if (lhmUpdStatus == null) return;
+            lhmUpdStatus.Text = text;
+            lhmUpdStatus.ForeColor = ok ? Theme.Good : Theme.Warn;
+            lhmUpdate.Enabled = !ok;
+            lhmUpdate.Invalidate();
         }
 
         // ---- building the page ----

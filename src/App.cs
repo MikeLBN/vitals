@@ -12,6 +12,8 @@ namespace Vitals
         [STAThread]
         static int Main(string[] args)
         {
+            // the elevated part of a Libre Hardware Monitor update (no window, no settings)
+            if (args.Length > 0 && args[0] == "--lhm-swap") return LhmUpdate.SwapMain(args);
             bool afterUpdate = Array.IndexOf(args, "--after-update") >= 0;
             var cl = CommandLine.Parse(args);
             if (cl.Help || cl.Error != null)

@@ -16,6 +16,9 @@ namespace Vitals
         readonly Timer saveTimer = new Timer { Interval = 800 };
         readonly Timer updateTimer = new Timer { Interval = 12 * 3600 * 1000 };
         UpdateInfo update;
+        LhmInstall lhmInst;
+        LhmRelease lhmRel;
+        bool lhmBusy;
         bool lastConnected, lastProcs;
         readonly string nameGiven;
 
@@ -73,6 +76,8 @@ namespace Vitals
             };
             header.StatusClicked += delegate { header.SetPage(Header.SettingsPage); };
             header.UpdateClicked += delegate { InstallUpdate(); };
+            header.LhmUpdateClicked += delegate { InstallLhmUpdate(); };
+            settings.LhmUpdateClicked += delegate { InstallLhmUpdate(); };
             dash.SensorClicked += s => { header.SetPage(Header.SensorsPage); sensors.Select(s); };
             dash.SetupClicked += delegate { header.SetPage(Header.SettingsPage); };
             sensors.PinsChanged += delegate { dash.Relayout(); SaveSoon(); };
@@ -86,6 +91,7 @@ namespace Vitals
                 header.Invalidate(); dash.Relayout(); sensors.Invalidate();
             };
             settings.UpdateFound += u => { update = u; header.UpdateText = "Update to " + u.Tag; header.Invalidate(); };
+            settings.LhmUpdateFound += (i, r) => { if (lhmBusy) return; lhmInst = i; lhmRel = r; header.LhmUpdateText = "Update LHM to " + r.Tag; header.Invalidate(); };
             saveTimer.Tick += delegate { saveTimer.Stop(); SaveNow(); };
             updateTimer.Tick += delegate { if (cfg.autoUpdateCheck) settings.CheckForUpdates(false); };
 
@@ -177,6 +183,49 @@ namespace Vitals
                 header.UpdateText = "Update to " + update.Tag; header.Invalidate();
                 MessageBox.Show(this, "The update didn't work:\r\n\r\n" + ex.Message + "\r\n\r\nYou can also download it from " + Updater.ReleasesUrl, "Vitals update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        void InstallLhmUpdate()
+        {
+            if (lhmInst == null || lhmRel == null || lhmBusy || hub.IsRemote) return;
+            var inst = lhmInst; var rel = lhmRel;
+            string q = "Libre Hardware Monitor " + rel.Tag + " is available (you have " + inst.VersionText + " in " + inst.Dir + ").\r\n\r\n" +
+                       "Vitals downloads the official release from GitHub, checks it, " + (inst.Pid != 0 ? "closes Libre Hardware Monitor, " : "") +
+                       "replaces its files in that folder (its settings stay)" + (inst.Pid != 0 ? " and starts it again" : "") + ". " +
+                       (inst.Pid != 0 && inst.Elevated && !LhmUpdate.SelfElevated ? "It runs as administrator, so Windows asks for permission.\r\n\r\n" : "\r\n\r\n") +
+                       "Update Libre Hardware Monitor now?";
+            if (MessageBox.Show(this, q, "Libre Hardware Monitor update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            lhmBusy = true;
+            Action<string> status = t => { try { BeginInvoke(new Action(() => { header.LhmUpdateText = t; header.Invalidate(); })); } catch { } };
+            var th = new System.Threading.Thread(() =>
+            {
+                string err = null;
+                try { LhmUpdate.Install(inst, rel, status, false); } catch (Exception ex) { err = ex.Message; }
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        lhmBusy = false;
+                        if (err == null)
+                        {
+                            header.LhmUpdateText = null; lhmInst = null; lhmRel = null;
+                            settings.LhmUpdateDone("Libre Hardware Monitor is now " + rel.Tag + " (in " + inst.Dir + ").", true);
+                        }
+                        else
+                        {
+                            header.LhmUpdateText = "Update LHM to " + rel.Tag;
+                            settings.LhmUpdateDone("The update didn't work: " + err, false);
+                            MessageBox.Show(this, "The Libre Hardware Monitor update didn't work:\r\n\r\n" + err + "\r\n\r\nVitals opens its release page now, so you can download it there.",
+                                            "Libre Hardware Monitor update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            LhmUpdate.OpenReleasePage(rel);
+                        }
+                        header.Invalidate();
+                    }));
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
         }
 
         void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }

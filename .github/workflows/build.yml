@@ -135,6 +135,35 @@ jobs:
           Write-Host "closed cleanly"
           foreach ($log in @('error.log', (Join-Path $env:APPDATA 'Vitals\error.log'))) { if (Test-Path $log) { Get-Content $log; throw "error.log was written" } }
 
+      - name: Update an older Libre Hardware Monitor through Vitals (download, check, close, replace, start again)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rels = gh api "repos/LibreHardwareMonitor/LibreHardwareMonitor/releases?per_page=15" | ConvertFrom-Json
+          $rels = @($rels | Where-Object { -not $_.prerelease -and -not $_.draft -and ($_.assets | Where-Object { $_.name -like 'LibreHardwareMonitor*.zip' }) })
+          if ($rels.Count -lt 2) { throw "no older Libre Hardware Monitor release to test with" }
+          $old = $rels[1]
+          $asset = $old.assets | Where-Object { $_.name -match '^LibreHardwareMonitor.*\.zip$' -and $_.name -notmatch 'NET' } | Select-Object -First 1
+          if (-not $asset) { $asset = $old.assets | Where-Object { $_.name -like 'LibreHardwareMonitor*.zip' } | Select-Object -First 1 }
+          Write-Host "Older Libre Hardware Monitor: $($old.tag_name) ($($asset.name)); newest: $($rels[0].tag_name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile lhm-old.zip
+          Expand-Archive lhm-old.zip -DestinationPath lhm-old
+          $exe = Get-ChildItem lhm-old -Recurse -Filter LibreHardwareMonitor.exe | Select-Object -First 1
+          # its own settings, with a port to recognize them by afterwards
+          Set-Content -Path ([IO.Path]::ChangeExtension($exe.FullName, '.config')) -Encoding UTF8 -Value '<?xml version="1.0" encoding="utf-8"?><configuration><appSettings><add key="runWebServerMenuItem" value="false" /><add key="startMinMenuItem" value="true" /><add key="listenerPort" value="8099" /></appSettings></configuration>'
+          Start-Job -ScriptBlock {
+            Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
+            for ($i = 0; $i -lt 240; $i++) {
+              foreach ($t in @('LibreHardwareMonitor', 'Libre Hardware Monitor')) { $h = [W.U]::FindWindow('#32770', $t); if ($h -ne [IntPtr]::Zero) { [W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null } }
+              Start-Sleep -Milliseconds 500
+            }
+          } | Out-Null
+          Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName
+          Start-Sleep 10
+          tests\bin\Tests.exe --lhm-update $exe.FullName (Resolve-Path .\Vitals.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw "the Libre Hardware Monitor update test failed" }
+
       - name: Pictures of each page (made-up data, plus the real one when Libre Hardware Monitor ran)
         if: always()
         shell: cmd

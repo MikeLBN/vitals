@@ -30,6 +30,7 @@ namespace Vitals
         {
             Console.OutputEncoding = Encoding.UTF8;
             if (args.Length > 0 && args[0] == "--preview") return Preview(args);
+            if (args.Length > 0 && args[0] == "--lhm-update") return LhmUpdateLive(args);
             if (args.Length > 0 && args[0] == "--live-lhm") return LiveLhm(args.Length > 1 ? args[1] : "http://localhost:8085");
             Section("JSON"); JsonTests();
             Section("Numbers written by Libre Hardware Monitor"); LooseTests();
@@ -43,6 +44,7 @@ namespace Vitals
             Section("Histogram (values that crashed v1.0.1)"); HistogramTests();
             Section("History"); HistoryTests();
             Section("Updates"); UpdateTests();
+            Section("Libre Hardware Monitor updates"); LhmUpdateTests();
             Section("Windows counters on this machine"); WindowsTests();
             Section("Processes"); ProcessTests();
             Section("Command line"); CommandLineTests();
@@ -300,6 +302,135 @@ namespace Vitals
             {
                 Check(ex.Message.Contains("public releases") || ex.Message.Contains("wait") || ex.Message.Contains("reach"), "public check without a token: " + ex.Message);
             }
+        }
+
+        static byte[] MakeZip(params string[] nameThenText)
+        {
+            using (var ms = new MemoryStream())
+            {
+                using (var za = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+                    for (int i = 0; i + 1 < nameThenText.Length; i += 2)
+                        using (var w = new StreamWriter(za.CreateEntry(nameThenText[i]).Open())) w.Write(nameThenText[i + 1]);
+                return ms.ToArray();
+            }
+        }
+
+        static string FakeLhm(string marker)
+        {
+            string d = Path.Combine(Path.GetTempPath(), "vitals-lhm-test-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(d);
+            File.WriteAllText(Path.Combine(d, "LibreHardwareMonitor.exe"), "old exe");
+            File.WriteAllText(Path.Combine(d, "LibreHardwareMonitorLib.dll"), "old lib");
+            File.WriteAllText(Path.Combine(d, "LibreHardwareMonitor.config"), marker);
+            File.WriteAllText(Path.Combine(d, "mine.txt"), "not in the zip");
+            return d;
+        }
+
+        static void LhmUpdateTests()
+        {
+            string rel = "{\"tag_name\":\"v0.9.9\",\"html_url\":\"https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/tag/v0.9.9\",\"assets\":[" +
+                "{\"name\":\"LibreHardwareMonitor.NET.10.zip\",\"size\":20,\"browser_download_url\":\"https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.9/LibreHardwareMonitor.NET.10.zip\"}," +
+                "{\"name\":\"LibreHardwareMonitor.zip\",\"size\":10,\"digest\":\"sha256:ABCDEF\",\"browser_download_url\":\"https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.9/LibreHardwareMonitor.zip\"}," +
+                "{\"name\":\"source.tar.gz\",\"size\":5}]}";
+            var fw = LhmUpdate.FromJson(rel, false);
+            Check(fw.Latest == new Version(0, 9, 9) && fw.AssetName == "LibreHardwareMonitor.zip" && fw.Sha256 == "abcdef" && fw.Size == 10, "picks the .NET Framework zip and GitHub's SHA-256 for it");
+            var net = LhmUpdate.FromJson(rel, true);
+            Check(net.AssetName == "LibreHardwareMonitor.NET.10.zip" && net.Sha256 == null, "picks the .NET zip for a .NET copy");
+            var inst = new LhmInstall { Version = new Version(0, 9, 4, 0) };
+            Check(LhmUpdate.IsNewer(fw, inst), "0.9.9 is newer than 0.9.4.0");
+            inst.Version = new Version(0, 9, 9, 0);
+            Check(!LhmUpdate.IsNewer(fw, inst), "0.9.9.0 counts as the same as v0.9.9");
+            inst.Version = new Version(0, 9, 10);
+            Check(!LhmUpdate.IsNewer(fw, inst), "a newer test build isn't offered an older release");
+
+            bool threw = false;
+            try { LhmUpdate.Download(new LhmRelease { Tag = "v1", AssetName = "x.zip", AssetUrl = "https://example.com/LibreHardwareMonitor.zip" }, null); }
+            catch (Exception ex) { threw = ex.Message.Contains("own GitHub page"); }
+            Check(threw, "won't download from anywhere but Libre Hardware Monitor's own releases");
+
+            // the zip's folder inside, and names that point outside it
+            using (var za = new System.IO.Compression.ZipArchive(new MemoryStream(MakeZip("LHM/LibreHardwareMonitor.exe", "x", "LHM/sub/a.txt", "a", "readme.txt", "r"))))
+            {
+                var e = LhmUpdate.Entries(za);
+                Check(e.Count == 2 && e[0].Key == "LibreHardwareMonitor.exe" && e[1].Key == Path.Combine("sub", "a.txt"), "uses the files next to the exe inside the zip");
+            }
+            threw = false;
+            try { using (var za = new System.IO.Compression.ZipArchive(new MemoryStream(MakeZip("LibreHardwareMonitor.exe", "x", "../evil.dll", "e")))) LhmUpdate.Entries(za); }
+            catch (Exception ex) { threw = ex.Message.Contains("outside"); }
+            Check(threw, "refuses a zip with a name that points outside the folder");
+
+            // replacing the files: new files in, its settings kept, its other files left alone
+            string d = FakeLhm("my settings");
+            var zip = MakeZip("LibreHardwareMonitor.exe", "new exe", "LibreHardwareMonitorLib.dll", "new lib", "LibreHardwareMonitor.config", "their settings", "x64/new.dll", "n");
+            LhmUpdate.Swap(zip, d, 0, false, null);
+            Check(File.ReadAllText(Path.Combine(d, "LibreHardwareMonitor.exe")) == "new exe" && File.ReadAllText(Path.Combine(d, "LibreHardwareMonitorLib.dll")) == "new lib", "writes the new files");
+            Check(File.ReadAllText(Path.Combine(d, "LibreHardwareMonitor.config")) == "my settings", "keeps Libre Hardware Monitor's settings file");
+            Check(File.Exists(Path.Combine(d, "x64", "new.dll")) && File.Exists(Path.Combine(d, "mine.txt")), "adds new folders and leaves other files alone");
+            Check(Directory.GetDirectories(d, ".vitals-backup-*").Length == 0, "leaves no backup folder behind");
+            try { Directory.Delete(d, true); } catch { }
+
+            // a file that can't be replaced: everything goes back as it was
+            d = FakeLhm("my settings");
+            using (var hold = new FileStream(Path.Combine(d, "LibreHardwareMonitorLib.dll"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                bool locked = Type.GetType("Mono.Runtime") == null;    // Windows locks the file; Mono on Linux doesn't
+                threw = false; string msg = "";
+                try { LhmUpdate.Swap(zip, d, 0, false, null); } catch (Exception ex) { threw = true; msg = ex.Message; }
+                if (locked)
+                {
+                    Check(threw && msg.Contains("put back"), "a file in use stops the update: " + msg);
+                    Check(File.ReadAllText(Path.Combine(d, "LibreHardwareMonitor.exe")) == "old exe" && !File.Exists(Path.Combine(d, "x64", "new.dll")), "and the old files are put back");
+                }
+            }
+            try { Directory.Delete(d, true); } catch { }
+
+            // the elevated part refuses a zip that changed after it was checked
+            d = FakeLhm("s");
+            string zp = Path.Combine(d, "update.zip"), res = Path.Combine(d, "result.txt");
+            File.WriteAllBytes(zp, zip);
+            int code = LhmUpdate.SwapMain(new[] { "--lhm-swap", zp, new string('0', 64), d, "0", "0", res });
+            Check(code == 1 && File.ReadAllText(res).Contains("changed after it was checked") && File.ReadAllText(Path.Combine(d, "LibreHardwareMonitor.exe")) == "old exe", "the elevated part checks the zip again");
+            code = LhmUpdate.SwapMain(new[] { "--lhm-swap", zp, LhmUpdate.Sha256Hex(zip), d, "0", "0", res });
+            Check(code == 0 && File.ReadAllText(res) == "ok" && File.ReadAllText(Path.Combine(d, "LibreHardwareMonitor.exe")) == "new exe", "and does the update when it matches");
+            try { Directory.Delete(d, true); } catch { }
+
+            // the real newest release
+            try
+            {
+                var live = LhmUpdate.Latest(false);
+                Check(live.Tag != null && live.AssetUrl != null && live.AssetUrl.StartsWith("https://github.com/LibreHardwareMonitor/"), "newest Libre Hardware Monitor: " + live.Tag + ", " + live.AssetName + (live.Sha256 != null ? " with GitHub's SHA-256" : ", " + live.Size + " bytes (no SHA-256 listed)"));
+            }
+            catch (Exception ex) { Check(ex.Message.Contains("wait") || ex.Message.Contains("reach"), "newest Libre Hardware Monitor: " + ex.Message); }
+        }
+
+        /// <summary>Tests.exe --lhm-update &lt;LibreHardwareMonitor.exe&gt; &lt;Vitals.exe&gt;: updates a real, running older
+        /// Libre Hardware Monitor the way the Update button does (through Vitals.exe --lhm-swap), then checks it.</summary>
+        static int LhmUpdateLive(string[] args)
+        {
+            string exe = Path.GetFullPath(args[1]);
+            LhmUpdate.HelperExe = Path.GetFullPath(args[2]);
+            var inst = LhmUpdate.Find(exe);
+            Check(inst != null && inst.Pid != 0 && string.Equals(inst.Exe, exe, StringComparison.OrdinalIgnoreCase), "finds the running Libre Hardware Monitor: " + (inst == null ? "none" : inst.Exe + " " + inst.VersionText + " (process " + inst.Pid + (inst.Elevated ? ", administrator" : "") + ")"));
+            if (inst == null) return 1;
+            var rel = LhmUpdate.Latest(inst.DotNet);
+            Check(LhmUpdate.IsNewer(rel, inst), "an update is offered: " + rel.Tag + " (" + rel.AssetName + ")");
+            string err = null;
+            try { LhmUpdate.Install(inst, rel, t => Console.WriteLine("         " + t), true); } catch (Exception ex) { err = ex.Message; }
+            Check(err == null, "the update ran" + (err == null ? "" : ": " + err));
+            Check(LhmUpdate.Short(LhmUpdate.FileVersion(exe)) == LhmUpdate.Short(rel.Latest), "the exe is now " + LhmUpdate.Short(LhmUpdate.FileVersion(exe)));
+            string cfgAfter = File.ReadAllText(Path.Combine(inst.Dir, "LibreHardwareMonitor.config"));
+            Check(cfgAfter.Contains("8099"), "its settings are kept (port 8099 still set)");
+            Check(Directory.GetDirectories(inst.Dir, ".vitals-backup-*").Length == 0, "no backup folder left");
+            bool closed = true;
+            try { using (var old = Process.GetProcessById(inst.Pid)) closed = old.HasExited; } catch (ArgumentException) { }
+            Check(closed, "the old process was closed");
+            LhmInstall again = null;
+            for (int i = 0; i < 40 && (again == null || again.Pid == 0 || again.Pid == inst.Pid); i++) { Thread.Sleep(500); again = LhmUpdate.Find(exe); }
+            Check(again != null && again.Pid != 0 && again.Pid != inst.Pid, "and it was started again" + (again != null && again.Pid != 0 ? " (process " + again.Pid + ")" : ""));
+            if (again != null && again.Pid != 0) { try { using (var p = Process.GetProcessById(again.Pid)) p.Kill(); } catch { } }
+            Console.WriteLine();
+            Console.WriteLine(passed + " passed, " + failed + " failed");
+            return failed == 0 ? 0 : 1;
         }
 
         static void WindowsTests()

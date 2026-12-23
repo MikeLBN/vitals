@@ -90,6 +90,16 @@ Without Libre Hardware Monitor, Vitals still shows everything Windows provides.
 
 Vitals checks the public releases of this repository when it starts and every 12 hours, and shows **Update to vX.Y.Z** in the top bar when there's a newer one. Click it to download and restart; nothing installs without your click. No GitHub account or token is needed, and only the version check goes to GitHub. **Settings › Updates** has **Check for updates**, **Open releases page** and a switch to turn the automatic check off.
 
+### Libre Hardware Monitor updates
+
+At the same time, Vitals checks which Libre Hardware Monitor runs on this PC (the copy in its own folder, portable or not) against the newest release at [github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases). When a newer one is out, **Update LHM to vX.Y.Z** appears in the top bar, and **Settings › Updates** has **Update Libre Hardware Monitor**. After you confirm, Vitals:
+
+1. downloads the official zip from that page and checks it (the SHA-256 that GitHub lists for the file, and the version of the exe inside),
+2. closes Libre Hardware Monitor, writes the new files over the old ones in the same folder and keeps its settings file (`LibreHardwareMonitor.config`),
+3. starts it again, as administrator like before.
+
+Libre Hardware Monitor runs as administrator, so Windows asks for permission once for steps 2 and 3. If a file can't be replaced, the old files are put back. If the update can't run (for example you answer No), Vitals opens the release page instead. Windows that watch another PC (`--host`) don't check.
+
 ## Light by design
 
 - Native Windows: C# on the .NET Framework 4.8 built into Windows, Windows Forms with its own drawing (GDI+). No Node.js, no web view, no bundled runtime. One small exe.

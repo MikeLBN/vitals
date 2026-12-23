@@ -17,10 +17,11 @@ namespace Vitals
         public int Page;
         public int RangeSeconds = 300;
         public string UpdateText;           // "Update to v1.0.5" when a newer release is out (or the install's progress)
+        public string LhmUpdateText;        // "Update LHM to v0.9.6" when a newer Libre Hardware Monitor is out (or its progress)
         public Func<int> MaxRange;          // the longest range the kept history covers
         readonly Hub hub;
 
-        public event EventHandler PageChanged, RangeChanged, StatusClicked, UpdateClicked;
+        public event EventHandler PageChanged, RangeChanged, StatusClicked, UpdateClicked, LhmUpdateClicked;
 
         readonly List<KeyValuePair<RectangleF, Action>> hits = new List<KeyValuePair<RectangleF, Action>>();
         int hover = -1;
@@ -111,21 +112,9 @@ namespace Vitals
                 rx = sr.X - Theme.F(10);
             }
 
-            // update available
-            if (!string.IsNullOrEmpty(UpdateText))
-            {
-                string u = UpdateText;
-                var usz = Draw.Measure(g, u, Theme.Bold(12.5f));
-                var ur = new RectangleF(rx - usz.Width - Theme.F(24), cy - Theme.F(14), usz.Width + Theme.F(24), Theme.F(28));
-                if (ur.X > leftEnd)
-                {
-                    bool hv = hover == hits.Count;
-                    Draw.FillRound(g, ur, ur.Height / 2, hv ? Theme.Mix(Theme.Accent, Color.White, 0.12f) : Theme.Accent);
-                    Draw.Text(g, u, Theme.Bold(12.5f), Color.White, ur.X + ur.Width / 2, cy - usz.Height / 2, 1);
-                    hits.Add(new KeyValuePair<RectangleF, Action>(ur, () => { if (UpdateClicked != null) UpdateClicked(this, EventArgs.Empty); }));
-                    rx = ur.X - Theme.F(10);
-                }
-            }
+            // updates available: Vitals, then Libre Hardware Monitor
+            Pill(g, UpdateText, UpdateClicked, cy, leftEnd, ref rx);
+            Pill(g, LhmUpdateText, LhmUpdateClicked, cy, leftEnd, ref rx);
 
             // time range (dashboard and sensors)
             if (Page == DashboardPage || Page == SensorsPage)
@@ -156,6 +145,19 @@ namespace Vitals
             }
 
             using (var pen = new Pen(Theme.Border)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+        }
+
+        void Pill(Graphics g, string u, EventHandler clicked, float cy, float leftEnd, ref float rx)
+        {
+            if (string.IsNullOrEmpty(u)) return;
+            var usz = Draw.Measure(g, u, Theme.Bold(12.5f));
+            var ur = new RectangleF(rx - usz.Width - Theme.F(24), cy - Theme.F(14), usz.Width + Theme.F(24), Theme.F(28));
+            if (ur.X <= leftEnd) return;
+            bool hv = hover == hits.Count;
+            Draw.FillRound(g, ur, ur.Height / 2, hv ? Theme.Mix(Theme.Accent, Color.White, 0.12f) : Theme.Accent);
+            Draw.Text(g, u, Theme.Bold(12.5f), Color.White, ur.X + ur.Width / 2, cy - usz.Height / 2, 1);
+            hits.Add(new KeyValuePair<RectangleF, Action>(ur, () => { if (clicked != null) clicked(this, EventArgs.Empty); }));
+            rx = ur.X - Theme.F(10);
         }
     }
 }
