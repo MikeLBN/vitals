@@ -262,6 +262,7 @@ namespace Vitals
 
             Shoot(hub, outDir, "dashboard", new Size(1440, 940), 0, null);
             Shoot(hub, outDir, "dashboard-narrow", new Size(900, 940), 0, null);
+            Shoot(hub, outDir, "dashboard-full", new Size(1440, 1480), 0, null);
             Shoot(hub, outDir, "sensors", new Size(1440, 940), 1, hub.Get("lhm:/amdcpu/0/temperature/2"));
             Shoot(hub, outDir, "settings", new Size(1100, 940), 2, null);
 

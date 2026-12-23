@@ -202,7 +202,8 @@ namespace Vitals
                     if (float.IsNaN(lo)) { lo = 30; hi = 60; }
                     s.Lo = (float)Math.Floor((lo - 4) / 10) * 10;
                     s.Hi = (float)Math.Ceiling((hi + 4) / 10) * 10;
-                    if (s.Hi - s.Lo < 20) s.Hi = s.Lo + 20;
+                    // a span that splits into four round steps (5, 10, 15 … degrees)
+                    s.Hi = s.Lo + (float)Math.Max(20, Math.Ceiling((s.Hi - s.Lo) / 20) * 20);
                     break;
                 case SensorType.Throughput: case SensorType.Bytes:
                     s.Lo = 0; s.Hi = NiceBytes(float.IsNaN(hi) ? 0 : hi * 1.08f); break;
