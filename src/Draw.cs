@@ -560,6 +560,28 @@ namespace Vitals
                         g.DrawEllipse(pen, x + s * 0.18f, y + s * 0.18f, s * 0.48f, s * 0.48f);
                         g.DrawLine(pen, x + s * 0.58f, y + s * 0.58f, x + s * 0.82f, y + s * 0.82f);
                         break;
+                    case "cog":
+                        {
+                            // a gear: 8 teeth around a ring, with a hole
+                            float cx = x + s / 2, cyy = y + s / 2, ro = s * 0.46f, ri = s * 0.33f;
+                            using (var p = new GraphicsPath())
+                            {
+                                var pts = new List<PointF>();
+                                for (int i = 0; i < 8; i++)
+                                {
+                                    double a0 = (i * 45 - 11) * Math.PI / 180, a1 = (i * 45 + 11) * Math.PI / 180;
+                                    double b0 = (i * 45 + 22.5 - 14) * Math.PI / 180, b1 = (i * 45 + 22.5 + 14) * Math.PI / 180;
+                                    pts.Add(new PointF(cx + ro * (float)Math.Cos(a0), cyy + ro * (float)Math.Sin(a0)));
+                                    pts.Add(new PointF(cx + ro * (float)Math.Cos(a1), cyy + ro * (float)Math.Sin(a1)));
+                                    pts.Add(new PointF(cx + ri * (float)Math.Cos(b0), cyy + ri * (float)Math.Sin(b0)));
+                                    pts.Add(new PointF(cx + ri * (float)Math.Cos(b1), cyy + ri * (float)Math.Sin(b1)));
+                                }
+                                p.AddPolygon(pts.ToArray());
+                                g.DrawPath(pen, p);
+                            }
+                            g.DrawEllipse(pen, cx - s * 0.13f, cyy - s * 0.13f, s * 0.26f, s * 0.26f);
+                            break;
+                        }
                     case "pulse":
                         g.DrawLines(pen, new[] { new PointF(x + s * 0.05f, y + s * 0.55f), new PointF(x + s * 0.3f, y + s * 0.55f), new PointF(x + s * 0.42f, y + s * 0.2f),
                                                  new PointF(x + s * 0.58f, y + s * 0.88f), new PointF(x + s * 0.7f, y + s * 0.55f), new PointF(x + s * 0.95f, y + s * 0.55f) });

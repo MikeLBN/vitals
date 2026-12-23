@@ -76,6 +76,7 @@ namespace Vitals
             for (int i = 0; i < PageNames.Length; i++)
             {
                 if (i == ProcessesPage && !ShowProcesses) continue;
+                if (i == SettingsPage) continue;       // the cog at the right
                 int idx = i;
                 var f = i == Page ? tb : tf;
                 var sz = Draw.Measure(g, PageNames[i], f);
@@ -90,8 +91,19 @@ namespace Vitals
             float leftEnd = x + Theme.F(16);
 
             // right side, from the right edge
-            float rx = Width - Theme.F(18);
+            float rx = Width - Theme.F(14);
             var sf = Theme.Font(12.5f);
+
+            // settings: a cog at the right edge, after the source status
+            {
+                var cr = new RectangleF(rx - Theme.F(32), cy - Theme.F(16), Theme.F(32), Theme.F(32));
+                bool sel = Page == SettingsPage, hv = hover == hits.Count;
+                if (sel) Draw.FillRound(g, cr, Theme.F(8), Theme.Panel2);
+                else if (hv) Draw.FillRound(g, cr, Theme.F(8), Theme.Panel);
+                Draw.Icon(g, "cog", new RectangleF(cr.X + Theme.F(7), cr.Y + Theme.F(7), cr.Width - Theme.F(14), cr.Height - Theme.F(14)), sel || hv ? Theme.Text : Theme.Text2);
+                hits.Add(new KeyValuePair<RectangleF, Action>(cr, () => SetPage(SettingsPage)));
+                rx = cr.X - Theme.F(8);
+            }
 
             // source status
             bool on = hub.SourceConnected;
