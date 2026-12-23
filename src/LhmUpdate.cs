@@ -47,6 +47,8 @@ namespace Vitals
 
         /// <summary>The Vitals.exe that does the elevated part (the tests point it at the real one).</summary>
         public static string HelperExe = null;
+        /// <summary>Only the build's test sets this (GitHub limits unsigned checks from its shared machines).</summary>
+        public static string ApiToken = null;
 
         public static string Short(Version v) { return v.Major + "." + v.Minor + "." + Math.Max(0, v.Build); }
 
@@ -158,7 +160,9 @@ namespace Vitals
         {
             try
             {
-                using (var resp = (HttpWebResponse)Request("https://api.github.com/repos/" + Repo + "/releases/latest", "application/vnd.github+json").GetResponse())
+                var req = Request("https://api.github.com/repos/" + Repo + "/releases/latest", "application/vnd.github+json");
+                if (!string.IsNullOrEmpty(ApiToken)) req.Headers["Authorization"] = "Bearer " + ApiToken;
+                using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     return FromJson(rd.ReadToEnd(), dotNet);
             }

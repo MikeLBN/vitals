@@ -409,6 +409,7 @@ namespace Vitals
         {
             string exe = Path.GetFullPath(args[1]);
             LhmUpdate.HelperExe = Path.GetFullPath(args[2]);
+            LhmUpdate.ApiToken = Environment.GetEnvironmentVariable("GH_TOKEN");
             var inst = LhmUpdate.Find(exe);
             Check(inst != null && inst.Pid != 0 && string.Equals(inst.Exe, exe, StringComparison.OrdinalIgnoreCase), "finds the running Libre Hardware Monitor: " + (inst == null ? "none" : inst.Exe + " " + inst.VersionText + " (process " + inst.Pid + (inst.Elevated ? ", administrator" : "") + ")"));
             if (inst == null) return 1;
