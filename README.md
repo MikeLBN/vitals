@@ -1,9 +1,28 @@
 # Vitals
 
-A light, native Windows dashboard for your PC's sensors: gauges, history charts, per-thread load bars and histograms,
-built on the data **Libre Hardware Monitor** provides plus what **Windows** itself provides.
+A light, native Windows dashboard for your PC's sensors: live tiles, history charts, a small task manager,
+other PCs on your network and a web page for any browser. It shows the data **Libre Hardware Monitor** reads
+plus what **Windows** itself provides.
 
-![Dashboard](../../blob/previews/dashboard.png?raw=true)
+**Website:** https://mikelbn.github.io/vitals/ · **Download:** [Vitals.zip (newest release)](https://github.com/MikeLBN/vitals/releases/latest/download/Vitals.zip)
+
+![Dashboard](https://raw.githubusercontent.com/MikeLBN/vitals/previews/dashboard.png)
+
+## Install
+
+Download [Vitals.zip](https://github.com/MikeLBN/vitals/releases/latest/download/Vitals.zip) from the newest release, unzip it anywhere and double-click `Vitals.exe`. Nothing else to install: it runs on the .NET Framework 4.8 that comes with Windows 10 and 11.
+
+Vitals is portable: its settings are kept in `Vitals.settings.json` next to `Vitals.exe`, so the folder can be moved or copied to a USB drive, and nothing is written to the registry. Updates are downloaded into the same folder. Only if that folder can't be written to (for example inside Program Files) do settings go to `%APPDATA%\Vitals` instead; Settings › About says which. History is kept in memory only.
+
+## Set up Libre Hardware Monitor (once)
+
+1. Download Libre Hardware Monitor from https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases, unzip it and start `LibreHardwareMonitor.exe`. Click **Yes** when Windows asks for administrator rights. If it asks to install **PawnIO**, click **OK**: it needs that driver for temperatures and fans.
+2. In Libre Hardware Monitor's menu bar, click **Options › Remote Web Server › Run**, so **Run** has a check mark.
+3. **Options › Remote Web Server › Interface / Port** shows where it listens. The port is 8085 unless you changed it; if you use another port, open Vitals' **Settings** and type it, such as `http://localhost:9000`. The interface can be any of this PC's addresses: when nothing answers at the address in Settings, Vitals also tries `127.0.0.1` and each of this PC's own network addresses on the same port, and keeps using the one that answers (it looks again if that one stops, for example after the PC gets a new address).
+4. If Windows Firewall asks about Libre Hardware Monitor, Vitals only needs it on this PC, so you can click **Cancel**.
+5. To keep it running: tick **Options › Run On Windows Startup**, **Options › Start Minimized** and **Options › Minimize To Tray**.
+
+If you turned on **Options › Remote Web Server › Authentication**, put the same user name and password in Vitals' Settings.
 
 ## What it shows
 
@@ -54,7 +73,7 @@ Sharing is **read-only**: nothing can be ended or changed from another PC or the
 
 **Windows Firewall**: when you turn sharing on, Windows Security may ask about Vitals. Tick **Private networks**, leave **Public networks** unticked, and click **Allow access** (Windows asks for administrator approval for that click). If you clicked Cancel: Start › type `Allow an app through Windows Firewall` › open it › **Change settings** › find Vitals › tick **Private** › **OK**. If your network is set to Public, set it to Private: Settings › Network & internet › Wi-Fi or Ethernet › your network › **Network profile type** › **Private network**.
 
-![Web dashboard](../../blob/previews/web-dashboard.png?raw=true)
+![Web dashboard](https://raw.githubusercontent.com/MikeLBN/vitals/previews/web-dashboard.png)
 
 ## Where the data comes from
 
@@ -67,34 +86,9 @@ Sharing is **read-only**: nothing can be ended or changed from another PC or the
 
 Without Libre Hardware Monitor, Vitals still shows everything Windows provides.
 
-## Set up Libre Hardware Monitor (once)
-
-1. Download Libre Hardware Monitor from https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases, unzip it and start `LibreHardwareMonitor.exe`. Click **Yes** when Windows asks for administrator rights. If it asks to install **PawnIO**, click **OK**: it needs that driver for temperatures and fans.
-2. In Libre Hardware Monitor's menu bar, click **Options › Remote Web Server › Run**, so **Run** has a check mark.
-3. **Options › Remote Web Server › Interface / Port** shows where it listens. The port is 8085 unless you changed it; if you use another port, open Vitals' **Settings** and type it, such as `http://localhost:9000`. The interface can be any of this PC's addresses: when nothing answers at the address in Settings, Vitals also tries `127.0.0.1` and each of this PC's own network addresses on the same port, and keeps using the one that answers (it looks again if that one stops, for example after the PC gets a new address).
-4. If Windows Firewall asks about Libre Hardware Monitor, Vitals only needs it on this PC, so you can click **Cancel**.
-5. To keep it running: tick **Options › Run On Windows Startup**, **Options › Start Minimized** and **Options › Minimize To Tray**.
-
-If you turned on **Options › Remote Web Server › Authentication**, put the same user name and password in Vitals' Settings.
-
-## Install
-
-Download `Vitals.zip` from the newest release, unzip it anywhere and double-click `Vitals.exe`. Nothing else to install: it runs on the .NET Framework 4.8 that comes with Windows 10 and 11.
-
-Vitals is portable: its settings are kept in `Vitals.settings.json` next to `Vitals.exe`, so the folder can be moved or copied to a USB drive, and nothing is written to the registry. Updates are downloaded into the same folder. Only if that folder can't be written to (for example inside Program Files) do settings go to `%APPDATA%\Vitals` instead; Settings › About says which. History is kept in memory only.
-
 ## Updates
 
-Vitals checks this repository's releases when it starts and every 12 hours, and shows **Update to vX.Y.Z** in the top bar when there's a newer one. Nothing installs without your click. The repository is private, so checking needs a read-only GitHub token:
-
-1. In Firefox, sign in to github.com, click your profile picture (top right) › **Settings**.
-2. In the left list, at the very bottom, click **Developer settings** › **Personal access tokens** › **Fine-grained tokens** › **Generate new token**.
-3. **Token name**: `Vitals updates`. **Expiration**: pick how long it should last.
-4. **Repository access**: **Only select repositories** › choose `MikeLBN/vitals`.
-5. **Permissions** › **Repository permissions** › **Contents**: **Read-only**.
-6. Click **Generate token**, copy it, and paste it in Vitals › **Settings** › **Updates** › **GitHub token**.
-
-Without a token, **Check for updates** opens the releases page in your browser.
+Vitals checks the public releases of this repository when it starts and every 12 hours, and shows **Update to vX.Y.Z** in the top bar when there's a newer one. Click it to download and restart; nothing installs without your click. No GitHub account or token is needed, and only the version check goes to GitHub. **Settings › Updates** has **Check for updates**, **Open releases page** and a switch to turn the automatic check off.
 
 ## Light by design
 
@@ -112,10 +106,11 @@ GitHub Actions builds, tests and publishes each release (`v1.0.N`). To build by 
 
 ## Dependencies
 
-- .NET Framework 4.8 (part of Windows 10 and 11): Windows Forms, System.Drawing (GDI+), System.Security (DPAPI, for the stored password and token), System.IO.Compression (updates)
+- .NET Framework 4.8 (part of Windows 10 and 11): Windows Forms, System.Drawing (GDI+), System.Security (DPAPI, for the stored Libre Hardware Monitor password), System.IO.Compression (updates)
 - Windows APIs: PDH (performance counters), kernel32 (memory, uptime, battery, processes), psapi (handles, cache), powrprof (power plan), ntdll (process list), File Explorer (open file location), dwmapi (dark title bar), uxtheme, user32
 - Sharing: a plain TCP listener from the .NET Framework (no IIS, no URL reservation); the web page is plain HTML and JavaScript inside the exe, with no libraries
 - Libre Hardware Monitor (separate program, optional, MPL 2.0, https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), read over its Remote Web Server. No code of it is included.
+- Website: plain HTML and CSS in `docs/`, published with GitHub Pages (`actions/configure-pages`, `actions/upload-pages-artifact`, `actions/deploy-pages`)
 - Build and tests: Windows' `csc.exe`, GitHub Actions (`actions/checkout`, `actions/upload-artifact`), the GitHub CLI for releases, Microsoft Edge (headless) for the web dashboard picture
 
 ## Disclaimer

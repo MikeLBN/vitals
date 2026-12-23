@@ -17,7 +17,7 @@ namespace Vitals
         public event EventHandler LayoutReset;
 
         readonly Label lhmStatus, updStatus, shareStatus;
-        readonly Field url, user, pass, token;
+        readonly Field url, user, pass;
         int y;
         const int ColW = 720;
 
@@ -204,20 +204,8 @@ namespace Vitals
             Row("Check automatically", "When Vitals starts and every 12 hours. A button appears in the top bar when there's a new version; nothing installs without your click.", auto);
             auto.Changed += delegate { cfg.autoUpdateCheck = auto.Checked; Save(); };
 
-            token = new Field("github_pat_…", true) { Width = Theme.S(420) };
-            token.Text = Config.Unprotect(cfg.updateToken);
-            Label("GitHub token", true);
-            Label("The Vitals repository is private, so checking for updates needs a read-only token. It's stored encrypted for your Windows account.", false);
-            Place(token, 0);
-            y += token.Height + Theme.S(8);
-            token.Box.Leave += delegate { cfg.updateToken = Config.Protect(token.Text.Trim()); Save(); };
-            Steps("How to make the token (once)",
-                "1.  In Firefox, sign in to github.com, click your profile picture (top right) › Settings.\n" +
-                "2.  In the left list, at the very bottom, click Developer settings › Personal access tokens › Fine-grained tokens › Generate new token.\n" +
-                "3.  Token name: Vitals updates. Expiration: pick how long it should last (for example 1 year).\n" +
-                "4.  Repository access: Only select repositories › choose " + BuildInfo.Repo + ".\n" +
-                "5.  Permissions › Repository permissions › Contents: Read-only (Metadata: Read-only is added by itself).\n" +
-                "6.  Click Generate token, copy it, paste it in the box above and click anywhere else.");
+            Label("Updates come from the public releases at " + Updater.ReleasesUrl.Replace("https://", "") + ". No GitHub account or token is needed, and only the version check goes to GitHub.", false);
+            y += Theme.S(8);
 
             // ---- about ----
             Section("About");
@@ -276,12 +264,7 @@ namespace Vitals
 
         public void CheckForUpdates(bool show)
         {
-            string tok = Config.Unprotect(hub.Cfg.updateToken);
-            if (tok.Length == 0)
-            {
-                if (show) { updStatus.Text = "No GitHub token yet, so I opened the releases page in your browser instead."; updStatus.ForeColor = Theme.Text2; Updater.OpenInBrowser(Updater.ReleasesUrl); }
-                return;
-            }
+            string tok = Config.Unprotect(hub.Cfg.updateToken);    // only from older versions, used if the public check finds nothing
             if (show) { updStatus.Text = "Checking…"; updStatus.ForeColor = Theme.Text2; }
             var t = new Thread(() =>
             {

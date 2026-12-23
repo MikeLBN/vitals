@@ -1,0 +1,48 @@
+name: Website
+
+# The website (GitHub Pages) from docs/ plus the newest pictures from the 'previews' branch.
+# It runs after each build on main, and only once the repository is public (Pages needs that on a free plan).
+on:
+  workflow_run:
+    workflows: [ Build ]
+    types: [ completed ]
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/checkout@v4
+        with:
+          ref: previews
+          path: previews
+      - name: Put the site together
+        run: |
+          mkdir -p site/shots
+          cp docs/* site/
+          cp src/Vitals.ico site/favicon.ico
+          cp previews/*.png site/shots/
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

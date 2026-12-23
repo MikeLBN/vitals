@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vitals · a light hardware monitor dashboard for Windows</title>
+<meta name="description" content="Vitals is a small, native Windows dashboard for Libre Hardware Monitor and Windows performance data: live tiles, charts, a process list, other PCs and a web page.">
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#"><span class="logo">⌁</span> Vitals</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#pictures">Pictures</a>
+      <a href="#setup">Setup</a>
+      <a href="#other-pcs">Other PCs</a>
+      <a href="#sharing">Sharing</a>
+      <a class="btn small" href="https://github.com/MikeLBN/vitals/releases/latest/download/Vitals.zip">Download</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <h1>Your PC's vitals, at a glance.</h1>
+    <p class="lead">A light, native Windows dashboard for the sensors Libre Hardware Monitor reads and the counters Windows keeps:
+      live tiles you arrange, history charts, a small task manager, other PCs on your network and a web page for your phone.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/MikeLBN/vitals/releases/latest/download/Vitals.zip">Download Vitals.zip</a>
+      <a class="btn ghost" href="https://github.com/MikeLBN/vitals/releases">All releases</a>
+    </div>
+    <p class="fine">Windows 10 or 11 · one small exe, nothing to install · portable · about 40 MB of memory and under 1% of one CPU core</p>
+    <img class="shot hero-shot" src="shots/dashboard.png" alt="The Vitals dashboard: gauges, charts and cards for processor, graphics, network, disks and memory">
+  </div>
+</section>
+
+<section id="features" class="wrap">
+  <h2>What it does</h2>
+  <div class="grid">
+    <div class="card"><h3>Live tiles</h3><p>Gauges, charts and cards in four sizes: small, wide, big and big wide. Drag them where you want them; an outline shows where a tile lands and only the tiles in the way move. Gaps stay where you leave them, and empty rows close up by themselves.</p></div>
+    <div class="card"><h3>More when there's room</h3><p>Small tiles show the main number. Bigger ones add lowest, average and highest, related readings, per-core bars and a chart. Hover a tile and it opens up with the rest.</p></div>
+    <div class="card"><h3>Groups</h3><p>Put tiles into named groups, close a group with a click on its heading, and drag the heading to move the whole group. Everything is kept in the settings file next to the exe.</p></div>
+    <div class="card"><h3>Every sensor</h3><p>Temperatures, fans, clocks per core, power, voltages, drive health, battery wear and network speed per adapter, with history, lowest and highest, and a histogram of the time spent at each value.</p></div>
+    <div class="card"><h3>Processes</h3><p>Apps and background processes like Task Manager, with several copies of one program grouped. Sort, search, end a task or a whole tree, change priority, open the file's location.</p></div>
+    <div class="card"><h3>Other PCs</h3><p>A shortcut with <code>--host</code> opens a window for another PC on your network, read from its Vitals or straight from its Libre Hardware Monitor.</p></div>
+    <div class="card"><h3>A page for any browser</h3><p>Turn on sharing and any phone or computer on your network gets a live, read-only page with gauges, speeds, processes and every sensor.</p></div>
+    <div class="card"><h3>Light and native</h3><p>C# on the .NET Framework that comes with Windows, drawn with GDI+. No Node.js, no web view, no runtime to install. It draws only when values change, and not at all while minimized.</p></div>
+    <div class="card"><h3>Updates</h3><p>Vitals checks the public releases when it starts and every 12 hours. A button appears when there's a new version; nothing installs without your click.</p></div>
+  </div>
+</section>
+
+<section id="pictures" class="wrap">
+  <h2>Pictures</h2>
+  <p class="muted">Made by the build on GitHub, with made-up activity, every time Vitals is built.</p>
+  <div class="gallery">
+    <figure><img class="shot" src="shots/dashboard-sizes.png" alt="Tiles in all sizes" loading="lazy"><figcaption>Small, wide, big and big wide tiles</figcaption></figure>
+    <figure><img class="shot" src="shots/dashboard-groups.png" alt="Dashboard groups, one of them closed" loading="lazy"><figcaption>Groups, one of them closed</figcaption></figure>
+    <figure><img class="shot" src="shots/dashboard-hover-gauge.png" alt="A tile opened by hovering over it" loading="lazy"><figcaption>Hover a tile to see more</figcaption></figure>
+    <figure><img class="shot" src="shots/sensors.png" alt="The Sensors page with a chart and a histogram" loading="lazy"><figcaption>Every sensor, with its history</figcaption></figure>
+    <figure><img class="shot" src="shots/processes.png" alt="The Processes page" loading="lazy"><figcaption>Apps and background processes</figcaption></figure>
+    <figure><img class="shot" src="shots/laptop-dashboard.png" alt="The dashboard on a laptop with integrated graphics and a battery" loading="lazy"><figcaption>A laptop: only the tiles it can fill</figcaption></figure>
+    <figure><img class="shot" src="shots/web-dashboard.png" alt="The web page in a browser" loading="lazy"><figcaption>The web page, in any browser</figcaption></figure>
+    <figure><img class="shot" src="shots/settings.png" alt="Settings" loading="lazy"><figcaption>Settings, with the setup steps</figcaption></figure>
+  </div>
+</section>
+
+<section id="setup" class="wrap">
+  <h2>Setup</h2>
+  <div class="two">
+    <div>
+      <h3>1. Vitals</h3>
+      <ol>
+        <li>Download <a href="https://github.com/MikeLBN/vitals/releases/latest/download/Vitals.zip">Vitals.zip</a>.</li>
+        <li>Unzip it into a folder you can write to, for example <code>C:\Tools\Vitals</code>.</li>
+        <li>Double-click <strong>Vitals.exe</strong>. If Windows SmartScreen says it protected your PC, click <strong>More info</strong> › <strong>Run anyway</strong>.</li>
+      </ol>
+      <p class="muted">Settings are kept in <code>Vitals.settings.json</code> next to the exe, so the folder can be moved or copied to a USB drive. Nothing goes into the registry.</p>
+      <p class="muted">Without Libre Hardware Monitor, Vitals still shows what Windows provides: load per thread, clocks, memory, disks, network, GPU load, battery, uptime and processes.</p>
+    </div>
+    <div>
+      <h3>2. Libre Hardware Monitor (for temperatures, fans and power)</h3>
+      <ol>
+        <li>Download it from <a href="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases">its releases page</a>, unzip it and start <strong>LibreHardwareMonitor.exe</strong>. Click <strong>Yes</strong> when Windows asks for administrator rights. If it asks to install <strong>PawnIO</strong>, click <strong>OK</strong>: it needs that driver for temperatures and fans.</li>
+        <li>In its menu bar, click <strong>Options</strong> › <strong>Remote Web Server</strong> › <strong>Run</strong>, so <strong>Run</strong> has a check mark.</li>
+        <li>Vitals finds it on <code>localhost</code>, <code>127.0.0.1</code> or this PC's own network address on port 8085. For another port, type it in Vitals' <strong>Settings</strong>, for example <code>http://localhost:9000</code>.</li>
+        <li>To keep it running: tick <strong>Options</strong> › <strong>Run On Windows Startup</strong>, <strong>Start Minimized</strong> and <strong>Minimize To Tray</strong>.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="other-pcs" class="wrap">
+  <h2>Watching other PCs</h2>
+  <ol>
+    <li>Right-click <strong>Vitals.exe</strong> › <strong>Show more options</strong> › <strong>Create shortcut</strong>.</li>
+    <li>Right-click the new shortcut › <strong>Properties</strong> › <strong>Shortcut</strong> tab.</li>
+    <li>In <strong>Target</strong>, after the closing quote, add a space and the PC's address: <code>"C:\Tools\Vitals\Vitals.exe" --host 192.168.1.20</code></li>
+    <li>Click <strong>OK</strong> and rename the shortcut, for example <em>Vitals - Office PC</em>.</li>
+  </ol>
+  <p>On that PC, either turn on <strong>Settings</strong> › <strong>Share this PC's data</strong> in its Vitals (then you also see its processes, read-only), or run its Libre Hardware Monitor with the Remote Web Server on.</p>
+  <table>
+    <thead><tr><th>Option</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>--host ADDRESS</code></td><td>Watch another PC: its name or IP, with <code>:port</code> when it isn't the default (Vitals 8086, Libre Hardware Monitor 8085).</td></tr>
+      <tr><td><code>--user NAME</code>, <code>--password TEXT</code></td><td>Sign-in for that PC's Libre Hardware Monitor, if its Authentication is on.</td></tr>
+      <tr><td><code>--name TEXT</code></td><td>Your name for that PC in the window title.</td></tr>
+      <tr><td><code>--help</code></td><td>Shows this list.</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Each watched PC gets its own window and its own settings file. Starting the same shortcut again brings its window to the front.</p>
+</section>
+
+<section id="sharing" class="wrap">
+  <h2>Sharing this PC</h2>
+  <p>Off until you turn it on: <strong>Settings</strong> › <strong>Share this PC's data</strong> › <strong>Share on the network</strong>. Vitals then answers on port 8086:</p>
+  <ul>
+    <li>other PCs' Vitals can watch this one with <code>--host</code>;</li>
+    <li>any browser on your network can open <code>http://&lt;this PC's address&gt;:8086</code> for the live page.</li>
+  </ul>
+  <p>Sharing is read-only: nobody can end processes or change anything from another PC or the page. Vitals doesn't need administrator rights to share, and it builds the shared data only while something is reading it.</p>
+  <h3>Windows Firewall (once)</h3>
+  <ol>
+    <li>When you turn sharing on, Windows Security may show <em>Windows Defender Firewall has blocked some features of this app</em> for Vitals.</li>
+    <li>Tick <strong>Private networks</strong>. Leave <strong>Public networks</strong> unticked.</li>
+    <li>Click <strong>Allow access</strong> (Windows asks for administrator approval for this one click).</li>
+    <li>If you clicked Cancel: Start › type <em>Allow an app through Windows Firewall</em> › open it › <strong>Change settings</strong> › find Vitals › tick <strong>Private</strong> › <strong>OK</strong>.</li>
+    <li>If your network is set to Public: Settings › <strong>Network &amp; internet</strong> › <strong>Wi-Fi</strong> or <strong>Ethernet</strong> › your network › <strong>Network profile type</strong> › <strong>Private network</strong>.</li>
+  </ol>
+</section>
+
+<section id="about" class="wrap">
+  <h2>Dependencies</h2>
+  <ul>
+    <li>.NET Framework 4.8 (part of Windows 10 and 11): Windows Forms, System.Drawing (GDI+), System.Security (DPAPI, for the stored Libre Hardware Monitor password), System.IO.Compression (updates).</li>
+    <li>Windows APIs: performance counters (PDH), kernel32, psapi, powrprof, ntdll (process list), user32 and dwmapi (windows, dark title bar), uxtheme.</li>
+    <li>Libre Hardware Monitor: a separate program by its own authors (MPL 2.0), optional, read over its Remote Web Server. None of its code is included.</li>
+    <li>Building and testing: Windows' own <code>csc.exe</code>, GitHub Actions and Microsoft Edge (for the picture of the web page).</li>
+  </ul>
+  <h2>Disclaimer</h2>
+  <p>Vitals was made by Claude (Anthropic's AI), directed by MikeLBN. It is provided as-is, without guarantees of any kind, express or implied, and without liability for any damage, data loss or other harm from using it. It reads sensors and never changes fan speeds, clocks or any other hardware setting. The Processes page can end processes and change their priority when you click those commands; ending the wrong process can lose unsaved work.</p>
+  <p class="muted"><a href="https://github.com/MikeLBN/vitals">Source code on GitHub</a></p>
+</section>
+
+<footer class="wrap foot">Vitals · made by Claude, directed by MikeLBN</footer>
+</body>
+</html>

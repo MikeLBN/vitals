@@ -1,4 +1,5 @@
-// Vitals - update check and self-update from the GitHub releases of the private repository (needs a read-only token).
+// Vitals - update check and self-update from the public GitHub releases (no account or token needed).
+// A token saved by 1.0.1–1.0.12 (when the repository was private) is still sent if the public check finds nothing.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -15,6 +16,7 @@ namespace Vitals
         public Version Latest;
         public string Tag, PageUrl, AssetUrl;
         public bool IsNewer;
+        public bool NeedsToken;     // found only with the old token (repository still private)
     }
 
     static class Updater
@@ -52,22 +54,28 @@ namespace Vitals
         /// <summary>The newest release. Throws with a readable message.</summary>
         public static UpdateInfo Check(string token)
         {
-            if (string.IsNullOrEmpty(token)) throw new Exception("No GitHub token yet. The repository is private, so checking needs one (see the steps below).");
-            string json;
-            try
-            {
-                using (var resp = (HttpWebResponse)Request("https://api.github.com/repos/" + BuildInfo.Repo + "/releases/latest", token, "application/vnd.github+json").GetResponse())
-                using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    json = rd.ReadToEnd();
-            }
+            string url = "https://api.github.com/repos/" + BuildInfo.Repo + "/releases/latest";
+            try { return FromJson(Get(url, null)); }
             catch (WebException ex)
             {
                 var hr = ex.Response as HttpWebResponse;
-                if (hr != null && (hr.StatusCode == HttpStatusCode.Unauthorized || hr.StatusCode == HttpStatusCode.NotFound || hr.StatusCode == HttpStatusCode.Forbidden))
-                    throw new Exception("GitHub refused the token (" + (int)hr.StatusCode + "). It needs read access to the contents of " + BuildInfo.Repo + ".");
+                bool missing = hr != null && hr.StatusCode == HttpStatusCode.NotFound;
+                if (missing && !string.IsNullOrEmpty(token))
+                {
+                    try { var u = FromJson(Get(url, token)); u.NeedsToken = true; return u; }
+                    catch (WebException) { }
+                }
+                if (missing) throw new Exception("GitHub has no public releases at " + ReleasesUrl + " right now.");
+                if (hr != null && hr.StatusCode == HttpStatusCode.Forbidden) throw new Exception("GitHub asked to wait a little (too many checks from this network). Vitals tries again later.");
                 throw new Exception("Couldn't reach GitHub: " + ex.Message);
             }
-            return FromJson(json);
+        }
+
+        static string Get(string url, string token)
+        {
+            using (var resp = (HttpWebResponse)Request(url, token, "application/vnd.github+json").GetResponse())
+            using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                return rd.ReadToEnd();
         }
 
         public static UpdateInfo FromJson(string json)
@@ -99,7 +107,7 @@ namespace Vitals
                 string zip = Path.Combine(dir, "Vitals.zip");
                 status("Downloading " + u.Tag + "…");
                 // GitHub answers with a redirect to storage that must NOT get the token, so follow it by hand
-                var r = Request(u.AssetUrl, token, "application/octet-stream");
+                var r = Request(u.AssetUrl, u.NeedsToken ? token : null, "application/octet-stream");
                 r.AllowAutoRedirect = false;
                 string location = null;
                 using (var resp = (HttpWebResponse)r.GetResponse())

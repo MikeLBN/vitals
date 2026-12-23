@@ -290,6 +290,16 @@ namespace Vitals
             Check(Updater.ParseTag("build-5") == new Version(0, 0, 0), "build-N is not a version");
             var u = Updater.FromJson("{\"tag_name\":\"v9.0.1\",\"html_url\":\"https://x\",\"assets\":[{\"name\":\"Vitals.zip\",\"url\":\"https://api.github.com/a/1\"}]}");
             Check(u.IsNewer && u.AssetUrl == "https://api.github.com/a/1", "reads the release and its zip");
+            // the real check, without a token: works once the repository is public; until then it says so plainly
+            try
+            {
+                var live = Updater.Check(null);
+                Check(live.Tag != null && live.Tag.StartsWith("v") && live.AssetUrl != null, "public check without a token: newest is " + live.Tag);
+            }
+            catch (Exception ex)
+            {
+                Check(ex.Message.Contains("public releases") || ex.Message.Contains("wait") || ex.Message.Contains("reach"), "public check without a token: " + ex.Message);
+            }
         }
 
         static void WindowsTests()
@@ -868,7 +878,7 @@ namespace Vitals
             Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);
             Shoot(hub, outDir, "settings-full", new Size(1100, 3600), 3, null);
 
-            // the laptop from Mike's data.json (integrated graphics, battery): no tile for what it doesn't report
+            // the laptop from a real laptop's data.json (integrated graphics, battery): no tile for what it doesn't report
             var hubL = new Hub(new Config { intervalMs = 1000, historyMinutes = 15, chartSeconds = 300, autoUpdateCheck = false });
             var lap = Sample();
             for (int t = 0; t < 300; t++)
