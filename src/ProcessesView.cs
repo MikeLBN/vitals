@@ -1,5 +1,6 @@
-// Vitals - a small task manager: every process with CPU, memory and I/O; search, sort, end task, end process tree,
-// priority, open file location. Reads only while the page is open.
+// Vitals - a small task manager: Apps (programs with a window) above Background processes, like Task Manager;
+// several instances of one program grouped into one row that opens up; CPU, memory and I/O; search, sort, end task,
+// end process tree, priority, open file location (for one process or a whole group). Reads only while the page is open.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -18,9 +19,27 @@ namespace Vitals
         readonly Field search;
         readonly DarkButton endBtn, treeBtn;
         readonly Timer timer = new Timer { Interval = 1500 };
-        readonly List<Proc> rows = new List<Proc>();
+
+        enum Kind { Section, Group, Proc }
+
+        /// <summary>One line of the list: a section heading, a group of instances of one program, or one process.</summary>
+        sealed class Row
+        {
+            public Kind Kind;
+            public string Key;           // section: "apps"/"bg"; group: program name in lower case
+            public string Title, Sub;
+            public List<Proc> Procs = new List<Proc>();
+            public Proc P;               // for a process row
+            public bool Child;           // an instance inside an open group
+            public float Cpu, Io; public long Mem; public int Threads;
+            public int Count;            // section: how many programs
+        }
+
+        readonly List<Row> rows = new List<Row>();
+        readonly HashSet<string> open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);       // groups shown opened
+        readonly HashSet<string> closedSections = new HashSet<string>();
         int sortCol = 2; bool sortDesc = true;
-        Proc selected; int selectedPid = -1; long selectedCreate;
+        Row selected; string selectedGroup; int selectedPid = -1; long selectedCreate;
         int hoverRow = -1, hoverHead = -1;
         float scroll;
         string message; DateTime messageUntil;
@@ -74,33 +93,97 @@ namespace Vitals
         {
             var f = FindForm();
             if (!Visible || (f != null && f.WindowState == FormWindowState.Minimized)) return;
-            if (!hub.IsRemote) try { sampler.Sample(); } catch { }
+            if (!hub.IsRemote) try { sampler.Sample(); sampler.MarkApps(); } catch { }
             Rebuild();
             Invalidate();
         }
 
+        /// <summary>For the tests: sample once (with apps) and build the list.</summary>
+        public void RefreshForTest() { sampler.Sample(); sampler.MarkApps(); Rebuild(); }
+        /// <summary>For the tests: "Section:title", "Group:name×n", "Proc:name" lines as shown.</summary>
+        public List<string> RowsForTest() { var l = new List<string>(); foreach (var r in rows) l.Add(r.Kind + ":" + r.Title + (r.Kind == Kind.Group ? "×" + r.Procs.Count : "")); return l; }
+        public void OpenGroupForTest(string name) { open.Add(name.ToLowerInvariant()); Rebuild(); }
+
+        // ---- building the list ----
+
+        int Compare(float cpuA, long memA, float ioA, int thA, string nameA, int pidA, float cpuB, long memB, float ioB, int thB, string nameB, int pidB)
+        {
+            int r;
+            switch (sortCol)
+            {
+                case 0: r = string.Compare(nameA, nameB, StringComparison.OrdinalIgnoreCase); break;
+                case 1: r = pidA.CompareTo(pidB); break;
+                case 3: r = memA.CompareTo(memB); break;
+                case 4: r = ioA.CompareTo(ioB); break;
+                case 5: r = thA.CompareTo(thB); break;
+                default: r = cpuA != cpuB ? cpuA.CompareTo(cpuB) : memA.CompareTo(memB); break;
+            }
+            if (r == 0) r = string.Compare(nameA, nameB, StringComparison.OrdinalIgnoreCase);
+            if (r == 0) r = pidA.CompareTo(pidB);
+            return sortDesc ? -r : r;
+        }
+
+        int Compare(Proc a, Proc b) { return Compare(a.Cpu, a.PrivateWs, a.Io, a.Threads, a.Name, a.Pid, b.Cpu, b.PrivateWs, b.Io, b.Threads, b.Name, b.Pid); }
+
         void Rebuild()
         {
             string q = search.Text.Trim();
-            rows.Clear();
+            // one group per program name
+            var groups = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in Source)
-                if (q.Length == 0 || p.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || p.Pid.ToString() == q) rows.Add(p);
-            Comparison<Proc> cmp;
-            switch (sortCol)
             {
-                case 0: cmp = (a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); break;
-                case 1: cmp = (a, b) => a.Pid.CompareTo(b.Pid); break;
-                case 3: cmp = (a, b) => a.PrivateWs.CompareTo(b.PrivateWs); break;
-                case 4: cmp = (a, b) => a.Io.CompareTo(b.Io); break;
-                case 5: cmp = (a, b) => a.Threads.CompareTo(b.Threads); break;
-                default: cmp = (a, b) => a.Cpu != b.Cpu ? a.Cpu.CompareTo(b.Cpu) : a.PrivateWs.CompareTo(b.PrivateWs); break;
+                if (q.Length > 0 && p.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 && p.Pid.ToString() != q &&
+                    (p.WindowTitle == null || p.WindowTitle.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+                Row g;
+                if (!groups.TryGetValue(p.Name, out g)) { g = new Row { Kind = Kind.Group, Key = p.Name.ToLowerInvariant(), Title = p.Name }; groups[p.Name] = g; }
+                g.Procs.Add(p);
+                g.Cpu += p.Cpu; g.Mem += p.PrivateWs; g.Io += p.Io; g.Threads += p.Threads;
+                if (p.HasWindow && g.Sub == null) g.Sub = p.WindowTitle;
             }
-            rows.Sort((a, b) => { int r = cmp(a, b); if (r == 0) r = a.Pid.CompareTo(b.Pid); return sortDesc ? -r : r; });
+            var apps = new List<Row>(); var bg = new List<Row>();
+            foreach (var g in groups.Values)
+            {
+                g.Procs.Sort(Compare);
+                (g.Sub != null ? apps : bg).Add(g);
+            }
+            Comparison<Row> cg = (a, b) => Compare(a.Cpu, a.Mem, a.Io, a.Threads, a.Title, a.Procs[0].Pid, b.Cpu, b.Mem, b.Io, b.Threads, b.Title, b.Procs[0].Pid);
+            apps.Sort(cg); bg.Sort(cg);
+
+            rows.Clear();
+            AddSection("apps", "Apps", apps, q.Length > 0);
+            AddSection("bg", "Background processes", bg, q.Length > 0);
+
+            // keep the selection
             selected = null;
-            foreach (var p in rows) if (p.Pid == selectedPid && p.CreateTime == selectedCreate) { selected = p; break; }
-            endBtn.Enabled = treeBtn.Enabled = selected != null && !ReadOnly;
+            foreach (var r in rows)
+            {
+                if (selectedGroup != null && r.Kind == Kind.Group && r.Key == selectedGroup) { selected = r; break; }
+                if (selectedGroup == null && r.Kind == Kind.Proc && r.P.Pid == selectedPid && r.P.CreateTime == selectedCreate) { selected = r; break; }
+            }
+            endBtn.Enabled = treeBtn.Enabled = selected != null && selected.Kind != Kind.Section && !ReadOnly;
             float max = Math.Max(0, rows.Count * RowH - (Height - HeadH - Theme.F(60)));
             if (scroll > max) scroll = max;
+        }
+
+        void AddSection(string key, string title, List<Row> groups, bool searching)
+        {
+            if (groups.Count == 0) return;
+            int procs = 0; foreach (var g in groups) procs += g.Procs.Count;
+            rows.Add(new Row { Kind = Kind.Section, Key = key, Title = title, Count = groups.Count, Threads = procs });
+            if (closedSections.Contains(key) && !searching) return;
+            foreach (var g in groups)
+            {
+                if (g.Procs.Count == 1)
+                {
+                    var p = g.Procs[0];
+                    rows.Add(new Row { Kind = Kind.Proc, Title = p.Name, Sub = p.WindowTitle, P = p, Procs = g.Procs, Cpu = p.Cpu, Mem = p.PrivateWs, Io = p.Io, Threads = p.Threads });
+                    continue;
+                }
+                rows.Add(g);
+                if (!open.Contains(g.Key)) continue;
+                foreach (var p in g.Procs)
+                    rows.Add(new Row { Kind = Kind.Proc, Title = p.Name, Sub = p.WindowTitle, P = p, Procs = new List<Proc> { p }, Child = true, Cpu = p.Cpu, Mem = p.PrivateWs, Io = p.Io, Threads = p.Threads });
+            }
         }
 
         // ---- geometry ----
@@ -135,7 +218,7 @@ namespace Vitals
         {
             int r = RowAt(e.Location), h = HeadAt(e.Location);
             if (r != hoverRow || h != hoverHead) { hoverRow = r; hoverHead = h; Invalidate(); }
-            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            Cursor = h >= 0 || (r >= 0 && rows[r].Kind != Kind.Proc) ? Cursors.Hand : Cursors.Default;
             base.OnMouseMove(e);
         }
 
@@ -150,11 +233,24 @@ namespace Vitals
                 Rebuild(); Invalidate();
                 return;
             }
-            int r = RowAt(e.Location);
-            if (r >= 0)
+            int i = RowAt(e.Location);
+            if (i >= 0)
             {
-                Select(rows[r]);
-                if (e.Button == MouseButtons.Right && !ReadOnly) ShowMenu(rows[r], e.Location);
+                var r = rows[i];
+                if (r.Kind == Kind.Section)
+                {
+                    if (e.Button == MouseButtons.Left) { if (!closedSections.Remove(r.Key)) closedSections.Add(r.Key); Rebuild(); Invalidate(); }
+                    return;
+                }
+                // the arrow (or a double-click) opens and closes a group
+                if (r.Kind == Kind.Group && e.Button == MouseButtons.Left && (e.X < Theme.F(48) || e.Clicks == 2))
+                {
+                    if (!open.Remove(r.Key)) open.Add(r.Key);
+                    Select(r); Rebuild(); Invalidate();
+                    return;
+                }
+                Select(r);
+                if (e.Button == MouseButtons.Right && !ReadOnly) ShowMenu(r, e.Location);
             }
             base.OnMouseDown(e);
         }
@@ -162,21 +258,29 @@ namespace Vitals
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Delete && selected != null && !ReadOnly) { EndTask(selected); e.Handled = true; }
+            if ((e.KeyCode == Keys.Right || e.KeyCode == Keys.Left) && selected != null && selected.Kind == Kind.Group)
+            {
+                if (e.KeyCode == Keys.Right) open.Add(selected.Key); else open.Remove(selected.Key);
+                Rebuild(); Invalidate(); e.Handled = true;
+            }
             if ((e.KeyCode == Keys.Down || e.KeyCode == Keys.Up) && rows.Count > 0)
             {
                 int i = selected != null ? rows.IndexOf(selected) : -1;
-                i = Math.Max(0, Math.Min(rows.Count - 1, i + (e.KeyCode == Keys.Down ? 1 : -1)));
-                Select(rows[i]);
+                int step = e.KeyCode == Keys.Down ? 1 : -1;
+                for (int j = i + step; j >= 0 && j < rows.Count; j += step)
+                    if (rows[j].Kind != Kind.Section) { Select(rows[j]); break; }
                 e.Handled = true;
             }
             base.OnKeyDown(e);
         }
 
-        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || k == Keys.Left || k == Keys.Right || base.IsInputKey(k); }
 
-        void Select(Proc p)
+        void Select(Row r)
         {
-            selected = p; selectedPid = p.Pid; selectedCreate = p.CreateTime;
+            selected = r;
+            if (r.Kind == Kind.Group) { selectedGroup = r.Key; selectedPid = -1; }
+            else { selectedGroup = null; selectedPid = r.P.Pid; selectedCreate = r.P.CreateTime; }
             endBtn.Enabled = treeBtn.Enabled = !ReadOnly;
             Invalidate();
         }
@@ -195,19 +299,27 @@ namespace Vitals
 
         void Say(string text) { message = text; messageUntil = DateTime.Now.AddSeconds(8); Invalidate(); }
 
-        void EndTask(Proc p)
+        static string What(Row r) { return r.Kind == Kind.Group ? "all " + r.Procs.Count + " " + r.Title + " processes" : r.Title + " (" + r.P.Pid + ")"; }
+
+        void EndTask(Row r)
         {
-            if (p == null) return;
-            string err = ProcSampler.Kill(p);
-            Say(err == null ? "Ended " + p.Name + " (" + p.Pid + ")." : "Couldn't end " + p.Name + ": " + err);
+            if (r == null || r.Kind == Kind.Section) return;
+            if (r.Kind == Kind.Group &&
+                MessageBox.Show(FindForm(), "End " + What(r) + "?\r\n\r\nUnsaved work in them will be lost.", "End task", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            int failed = 0; string why = null;
+            foreach (var p in r.Procs) { string err = ProcSampler.Kill(p); if (err != null) { failed++; why = err; } }
+            if (r.Kind == Kind.Proc) Say(failed == 0 ? "Ended " + What(r) + "." : "Couldn't end " + r.Title + ": " + why);
+            else Say(failed == 0 ? "Ended " + What(r) + "." : "Ended " + (r.Procs.Count - failed) + " of " + r.Procs.Count + " " + r.Title + " processes. " + why);
             Refresh2();
         }
 
-        void EndTree(Proc p)
+        void EndTree(Row r)
         {
-            if (p == null) return;
-            var tree = sampler.Tree(p);
-            string q = tree.Count > 1 ? "End " + p.Name + " and the " + (tree.Count - 1) + " processes it started?" : "End " + p.Name + "?";
+            if (r == null || r.Kind == Kind.Section) return;
+            var tree = new List<Proc>();
+            foreach (var p in r.Procs) foreach (var t in sampler.Tree(p)) if (!tree.Contains(t)) tree.Add(t);
+            int extra = tree.Count - r.Procs.Count;
+            string q = "End " + What(r) + (extra > 0 ? " and the " + extra + " processes they started?" : "?");
             if (MessageBox.Show(FindForm(), q + "\r\n\r\nUnsaved work in them will be lost.", "End process tree", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             int failed = 0; string why = null;
             for (int i = tree.Count - 1; i >= 0; i--)
@@ -219,27 +331,35 @@ namespace Vitals
             Refresh2();
         }
 
-        void ShowMenu(Proc p, Point at)
+        void ShowMenu(Row r, Point at)
         {
             var m = Menus.New();
-            Menus.Item(m, "End task", () => EndTask(p));
-            Menus.Item(m, "End process tree", () => EndTree(p));
+            bool group = r.Kind == Kind.Group;
+            if (group)
+            {
+                Menus.Item(m, open.Contains(r.Key) ? "Close group" : "Show each process", () => { if (!open.Remove(r.Key)) open.Add(r.Key); Rebuild(); Invalidate(); });
+                m.Items.Add(new ToolStripSeparator());
+            }
+            Menus.Item(m, group ? "End all " + r.Procs.Count : "End task", () => EndTask(r));
+            Menus.Item(m, group ? "End all with what they started" : "End process tree", () => EndTree(r));
             m.Items.Add(new ToolStripSeparator());
-            var pri = Menus.Item(m, "Set priority", null);
-            int cur = ProcSampler.GetPriority(p);
+            var pri = Menus.Item(m, group ? "Set priority of all" : "Set priority", null);
+            int cur = ProcSampler.GetPriority(r.Procs[0]);
             for (int i = ProcSampler.PriorityNames.Length - 1; i >= 0; i--)
             {
                 int idx = i;
                 var it = Menus.Item(pri, ProcSampler.PriorityNames[i], () =>
                 {
-                    string err = ProcSampler.SetPriority(p, idx);
-                    Say(err == null ? p.Name + " now runs at " + ProcSampler.PriorityNames[idx].ToLowerInvariant() + " priority." : "Couldn't change the priority of " + p.Name + ": " + err);
+                    int failed = 0; string why = null;
+                    foreach (var p in r.Procs) { string err = ProcSampler.SetPriority(p, idx); if (err != null) { failed++; why = err; } }
+                    Say(failed == 0 ? (group ? What(r) : r.Title) + (group ? " now run at " : " now runs at ") + ProcSampler.PriorityNames[idx].ToLowerInvariant() + " priority."
+                                    : "Couldn't change the priority of " + (group ? failed + " of them" : r.Title) + ": " + why);
                 });
                 it.Checked = i == cur;
             }
             pri.Enabled = cur >= 0;
-            Menus.Item(m, "Open file location", () => { string err = ProcSampler.OpenLocation(p); if (err != null) Say(err); });
-            Menus.Item(m, "Copy name", () => { try { Clipboard.SetText(p.Name); } catch { } });
+            Menus.Item(m, "Open file location", () => { string err = ProcSampler.OpenLocation(r.Procs[0]); if (err != null) Say(err); });
+            Menus.Item(m, "Copy name", () => { try { Clipboard.SetText(r.Title); } catch { } });
             m.Show(this, at);
         }
 
@@ -266,27 +386,43 @@ namespace Vitals
             float bottom = Height - Theme.F(30);
             var st = g.Save();
             g.SetClip(new RectangleF(0, top, Width, bottom - top));
-            var nf = Theme.Font(13); var vf = Theme.Font(12.5f);
+            var nf = Theme.Font(13); var vf = Theme.Font(12.5f); var gf = Theme.Bold(13);
             int first = Math.Max(0, (int)(scroll / RowH));
             for (int i = first; i < rows.Count; i++)
             {
                 float y = top + i * RowH - scroll;
                 if (y > bottom) break;
-                var p = rows[i];
+                var r = rows[i];
                 var rr = new RectangleF(left, y, Width - left - Theme.F(18), RowH);
-                if (p == selected) Draw.FillRound(g, rr, Theme.F(6), Theme.A(Theme.Accent, 46));
-                else if (i == hoverRow) Draw.FillRound(g, rr, Theme.F(6), Theme.Panel);
                 float ty = y + (RowH - Theme.F(17)) / 2;
-                Draw.TextFit(g, p.Name, nf, Theme.Text, left + Theme.F(12), ty, ed[0] - Theme.F(80) - left, 0);
-                Draw.Text(g, p.Pid.ToString(Units.US), vf, Theme.Text3, ed[1], ty, 2);
+                if (r.Kind == Kind.Section)
+                {
+                    bool closed = closedSections.Contains(r.Key) && search.Text.Trim().Length == 0;
+                    Draw.Icon(g, closed ? "chevronright" : "chevron", new RectangleF(left + Theme.F(8), y + Theme.F(8), Theme.F(13), Theme.F(13)), Theme.Text2);
+                    Draw.Text(g, r.Title.ToUpperInvariant() + "  (" + r.Count + ")", Theme.Bold(11), i == hoverRow ? Theme.Text : Theme.Text2, left + Theme.F(28), y + Theme.F(9), 0);
+                    continue;
+                }
+                if (r == selected) Draw.FillRound(g, rr, Theme.F(6), Theme.A(Theme.Accent, 46));
+                else if (i == hoverRow) Draw.FillRound(g, rr, Theme.F(6), Theme.Panel);
+                float nx = left + Theme.F(28) + (r.Child ? Theme.F(20) : 0);
+                if (r.Kind == Kind.Group)
+                    Draw.Icon(g, open.Contains(r.Key) ? "chevron" : "chevronright", new RectangleF(left + Theme.F(8), y + Theme.F(8), Theme.F(13), Theme.F(13)), Theme.Text2);
+                float nameMax = ed[0] - Theme.F(80) - nx;
+                string name = r.Kind == Kind.Group ? r.Title + "  ×" + r.Procs.Count : r.Title;
+                var fnt = r.Kind == Kind.Group ? gf : nf;
+                Draw.TextFit(g, name, fnt, Theme.Text, nx, ty, nameMax, 0);
+                float nw = Math.Min(nameMax, Draw.Measure(g, name, fnt).Width);
+                if (!string.IsNullOrEmpty(r.Sub) && !r.Child && nameMax - nw > Theme.F(60))
+                    Draw.TextFit(g, r.Sub, Theme.Font(12), Theme.Text3, nx + nw + Theme.F(10), ty + Theme.F(1), nameMax - nw - Theme.F(10), 0);
+                if (r.Kind == Kind.Proc) Draw.Text(g, r.P.Pid.ToString(Units.US), vf, Theme.Text3, ed[1], ty, 2);
                 // CPU with a faint bar behind it
-                float cf = Math.Min(1, p.Cpu / 100f);
-                if (p.Cpu >= 0.1f)
+                float cf = Math.Min(1, r.Cpu / 100f);
+                if (r.Cpu >= 0.1f)
                     Draw.FillRound(g, new RectangleF(ed[2] - Theme.F(70), y + Theme.F(4), Theme.F(74) * Math.Max(0.06f, cf), RowH - Theme.F(8)), Theme.F(4), Theme.A(Theme.Load(cf), 70));
-                Draw.Text(g, p.Cpu < 0.05f ? "0%" : p.Cpu.ToString(p.Cpu < 10 ? "0.0" : "0", Units.US) + "%", vf, p.Cpu >= 0.1f ? Theme.Text : Theme.Text3, ed[2], ty, 2);
-                Draw.Text(g, Units.Format(SensorType.Bytes, p.PrivateWs), vf, Theme.Text, ed[3], ty, 2);
-                Draw.Text(g, p.Io < 1024 ? "0 KB/s" : Units.Format(SensorType.Throughput, p.Io), vf, p.Io >= 1024 ? Theme.Text : Theme.Text3, ed[4], ty, 2);
-                Draw.Text(g, p.Threads.ToString(Units.US), vf, Theme.Text3, ed[5], ty, 2);
+                Draw.Text(g, r.Cpu < 0.05f ? "0%" : r.Cpu.ToString(r.Cpu < 10 ? "0.0" : "0", Units.US) + "%", vf, r.Cpu >= 0.1f ? Theme.Text : Theme.Text3, ed[2], ty, 2);
+                Draw.Text(g, Units.Format(SensorType.Bytes, r.Mem), vf, Theme.Text, ed[3], ty, 2);
+                Draw.Text(g, r.Io < 1024 ? "0 KB/s" : Units.Format(SensorType.Throughput, r.Io), vf, r.Io >= 1024 ? Theme.Text : Theme.Text3, ed[4], ty, 2);
+                Draw.Text(g, r.Threads.ToString(Units.US), vf, Theme.Text3, ed[5], ty, 2);
             }
             g.Restore(st);
             float view = bottom - top, total = rows.Count * RowH;
@@ -299,7 +435,7 @@ namespace Vitals
             float cpuSum = 0; foreach (var p in Source) cpuSum += p.Cpu;
             string foot = ReadOnly
                 ? Source.Count + " processes on " + hub.MachineName + " · CPU " + cpuSum.ToString("0", Units.US) + "% · read-only: processes on another PC can't be ended from here"
-                : Source.Count + " processes · CPU " + cpuSum.ToString("0", Units.US) + "% · right-click a process for more · Delete ends the selected one · memory is private working set, like Task Manager";
+                : Source.Count + " processes · CPU " + cpuSum.ToString("0", Units.US) + "% · click the arrow to open a group · right-click for more · Delete ends the selection · memory is private working set, like Task Manager";
             if (message != null && DateTime.Now < messageUntil) Draw.TextFit(g, message, Theme.Bold(12.5f), Theme.Warn, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
             else Draw.TextFit(g, foot, Theme.Font(12), Theme.Text3, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
         }

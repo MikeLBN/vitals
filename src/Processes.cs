@@ -18,6 +18,8 @@ namespace Vitals
         public float Cpu;          // % of the whole machine
         public float Io;           // bytes per second, read + write
         public bool Seen;
+        public bool HasWindow;     // owns a visible window on the taskbar: an app, as Task Manager calls it
+        public string WindowTitle;
     }
 
     sealed class ProcSampler : IDisposable
@@ -113,6 +115,49 @@ namespace Vitals
         }
 
         public void Dispose() { if (buf != IntPtr.Zero) { Marshal.FreeHGlobal(buf); buf = IntPtr.Zero; } }
+
+        // ---- apps: processes with a visible window, like Task Manager's Apps ----
+
+        delegate bool EnumWindowsProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr l);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
+        [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
+
+        /// <summary>Marks the processes that own a visible, titled top-level window (not tool windows or hidden
+        /// "cloaked" ones) and keeps the first window's title.</summary>
+        public void MarkApps()
+        {
+            var titles = new Dictionary<int, string>();
+            var sb = new StringBuilder(256);
+            EnumWindows((h, l) =>
+            {
+                if (!IsWindowVisible(h) || GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
+                int ex = GetWindowLong(h, -20 /* GWL_EXSTYLE */);
+                if ((ex & 0x80 /* WS_EX_TOOLWINDOW */) != 0 && (ex & 0x40000 /* WS_EX_APPWINDOW */) == 0) return true;
+                int cloaked;
+                try { if (DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0) return true; } catch { }
+                sb.Length = 0;
+                if (GetWindowText(h, sb, sb.Capacity) <= 0) return true;
+                string title = sb.ToString();
+                sb.Length = 0; GetClassName(h, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return true;
+                int pid; GetWindowThreadProcessId(h, out pid);
+                if (pid > 0 && !titles.ContainsKey(pid)) titles[pid] = title;
+                return true;
+            }, IntPtr.Zero);
+            foreach (var p in List)
+            {
+                string t;
+                p.HasWindow = titles.TryGetValue(p.Pid, out t);
+                p.WindowTitle = t;
+            }
+        }
 
         // ---- actions ----
 

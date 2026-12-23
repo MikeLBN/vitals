@@ -65,5 +65,33 @@ namespace Vitals
             parent.DropDownItems.Add(i);
             return i;
         }
+
+        /// <summary>A small dark box asking for one line of text. Null when cancelled.</summary>
+        public static string Ask(IWin32Window owner, string title, string label, string initial)
+        {
+            using (var f = new Form())
+            {
+                f.Text = title; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = f.MinimizeBox = false; f.ShowInTaskbar = false;
+                f.StartPosition = FormStartPosition.CenterParent; f.BackColor = Theme.Bg; f.ForeColor = Theme.Text; f.Font = Theme.Font(12.5f);
+                f.ClientSize = new System.Drawing.Size(Theme.S(380), Theme.S(140));
+                f.HandleCreated += delegate { Native.DarkTitleBar(f.Handle, 0x14100E); };
+                var l = new Label { Text = label, AutoSize = true, Location = new System.Drawing.Point(Theme.S(18), Theme.S(16)), ForeColor = Theme.Text2, BackColor = Theme.Bg };
+                var box = new Field(label, false) { Location = new System.Drawing.Point(Theme.S(18), Theme.S(40)), Width = Theme.S(344) };
+                box.Text = initial ?? "";
+                var ok = new DarkButton("OK"); var cancel = new DarkButton("Cancel");
+                cancel.Location = new System.Drawing.Point(f.ClientSize.Width - Theme.S(18) - cancel.Width, Theme.S(92));
+                ok.Location = new System.Drawing.Point(cancel.Left - Theme.S(8) - ok.Width, Theme.S(92));
+                ok.Click += delegate { f.DialogResult = DialogResult.OK; f.Close(); };
+                cancel.Click += delegate { f.DialogResult = DialogResult.Cancel; f.Close(); };
+                box.Box.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; f.Close(); }
+                    else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.Cancel; f.Close(); }
+                };
+                f.Controls.Add(l); f.Controls.Add(box); f.Controls.Add(ok); f.Controls.Add(cancel);
+                f.Shown += delegate { box.Box.Focus(); box.Box.SelectAll(); };
+                return f.ShowDialog(owner) == DialogResult.OK ? box.Text.Trim() : null;
+            }
+        }
     }
 }

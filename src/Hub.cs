@@ -149,6 +149,7 @@ namespace Vitals
                         {
                             if (shareProcs == null) { shareProcs = new ProcSampler(); shareProcs.Sample(); }
                             shareProcs.Sample();
+                            shareProcs.MarkApps();
                             share.Json = RemoteClient.WriteVitals(Environment.MachineName, Lhm.Connected, list, new List<Proc>(shareProcs.List), sharePicks);
                         }
                         catch { }

@@ -33,7 +33,7 @@ th,td{text-align:left;padding:7px 12px;border-bottom:1px solid var(--line);white
 th{color:var(--text2);font-weight:600;cursor:pointer;user-select:none;background:var(--panel2)}
 th.num,td.num{text-align:right}
 tr.hw td{color:var(--text);font-weight:600;background:var(--panel2)}
-td.dim{color:var(--text3)}
+td.dim,span.dim{color:var(--text3)}
 .note{color:var(--text3);font-size:12px;margin-top:8px}
 .err{background:var(--panel);border-radius:12px;padding:14px 16px;color:var(--warn);margin-bottom:14px;display:none}
 @media (max-width:600px){header{padding:12px 14px}main{padding:14px}.grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
@@ -197,13 +197,29 @@ function render() {
     var cols = [["name", "Name"], ["pid", "PID"], ["cpu", "CPU"], ["mem", "Memory"], ["io", "I/O"], ["threads", "Threads"]];
     $("procHead").innerHTML = cols.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] == "name" ? "" : ' class="num"') + '>' + c[1] + (procSort.key == c[0] ? (procSort.desc ? " ▾" : " ▴") : "") + '</th>'; }).join("");
     var pf = $("procFilter").value.toLowerCase();
-    var list = d.processes.filter(function (p) { return !pf || p.name.toLowerCase().indexOf(pf) >= 0 || String(p.pid) == pf; });
-    list.sort(function (a, b) { var x = a[procSort.key], y = b[procSort.key]; var r = typeof x == "string" ? x.localeCompare(y) : x - y; return procSort.desc ? -r : r; });
-    $("procBody").innerHTML = list.slice(0, 60).map(function (p) {
+    // one row per program (several instances summed), apps (with a window) first, like Task Manager
+    var groups = {}, list = [];
+    d.processes.forEach(function (p) {
+      if (pf && p.name.toLowerCase().indexOf(pf) < 0 && String(p.pid) != pf && (!p.title || p.title.toLowerCase().indexOf(pf) < 0)) return;
+      var k = p.name.toLowerCase(), g = groups[k];
+      if (!g) { g = groups[k] = {name: p.name, pid: p.pid, cpu: 0, mem: 0, io: 0, threads: 0, n: 0, app: false, title: null}; list.push(g); }
+      g.cpu += p.cpu; g.mem += p.mem; g.io += p.io; g.threads += p.threads; g.n++;
+      if (p.app) { g.app = true; if (!g.title) g.title = p.title; }
+      if (g.n > 1) g.pid = null;
+    });
+    list.sort(function (a, b) { var x = a[procSort.key], y = b[procSort.key]; if (x == null) x = -1; if (y == null) y = -1; var r = typeof x == "string" ? x.localeCompare(y) : x - y; return procSort.desc ? -r : r; });
+    function row(p) {
       var m = bytes(p.mem), io = bytes(p.io);
-      return '<tr><td>' + esc(p.name) + '</td><td class="num dim">' + p.pid + '</td><td class="num">' + p.cpu.toFixed(1) + ' %</td><td class="num">' + m[0] + " " + m[1] +
+      return '<tr><td>' + esc(p.name) + (p.n > 1 ? ' <span class="dim">×' + p.n + '</span>' : '') + (p.title ? ' <span class="dim">' + esc(p.title) + '</span>' : '') +
+        '</td><td class="num dim">' + (p.pid == null ? "" : p.pid) + '</td><td class="num">' + p.cpu.toFixed(1) + ' %</td><td class="num">' + m[0] + " " + m[1] +
         '</td><td class="num">' + (p.io > 0 ? io[0] + " " + io[1] + "/s" : "–") + '</td><td class="num dim">' + p.threads + '</td></tr>';
-    }).join("") + (list.length > 60 ? '<tr><td colspan="6" class="dim">' + (list.length - 60) + ' more (search to find them)</td></tr>' : "");
+    }
+    var apps = list.filter(function (p) { return p.app; }), bg = list.filter(function (p) { return !p.app; });
+    var html2 = "";
+    if (apps.length) html2 += '<tr class="hw"><td colspan="6">Apps (' + apps.length + ')</td></tr>' + apps.map(row).join("");
+    html2 += '<tr class="hw"><td colspan="6">Background processes (' + bg.length + ')</td></tr>' + bg.slice(0, 60).map(row).join("");
+    if (bg.length > 60) html2 += '<tr><td colspan="6" class="dim">' + (bg.length - 60) + ' more (search to find them)</td></tr>';
+    $("procBody").innerHTML = html2;
   } else $("procSection").style.display = "none";
 }
 

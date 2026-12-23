@@ -18,6 +18,7 @@ namespace Vitals
         public int chartSeconds = 300;
         public bool fahrenheit = false;
         public bool alwaysOnTop = false;
+        public List<string> groups = new List<string>();       // dashboard groups in order: "id|name|1" (1 = collapsed)
         public List<string> tiles = new List<string>();        // dashboard layout in order: "gauge:CpuLoad|s", "chart:net|w", "sensor:<id>|s" …; empty = default
         public bool chartFill = true;                          // filled area under chart lines
         public bool shareEnabled = false;                      // serve this PC's data to other Vitals windows and browsers
@@ -93,6 +94,7 @@ namespace Vitals
                 c.fahrenheit = Json.Bool(d, "fahrenheit", false);
                 c.alwaysOnTop = Json.Bool(d, "alwaysOnTop", false);
                 c.tiles = Strings(d, "tiles");
+                c.groups = Strings(d, "groups");
                 foreach (var id in Strings(d, "pinned")) c.Pin(id);       // v1.0.1–1.0.4 kept pinned sensors in their own list
                 c.chartFill = Json.Bool(d, "chartFill", true);
                 c.shareEnabled = Json.Bool(d, "shareEnabled", false);
@@ -109,7 +111,7 @@ namespace Vitals
             return c;
         }
 
-        // ---- dashboard tiles: "key|size" or "key|size|col,row" ----
+        // ---- dashboard tiles: "key|size", "key|size|col,row" or "key|size|col,row|group" ----
         // size: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2, e expanded 3x2. col,row: where it was put by hand;
         // tiles without a place fill the first free spot.
 
@@ -137,9 +139,34 @@ namespace Vitals
             return cr.Length == 2 && int.TryParse(cr[0], out col) && int.TryParse(cr[1], out row) && col >= 0 && row >= 0 && col < 64 && row < 1000;
         }
 
-        public static string Entry(string key, char size, int col, int row)
+        public static string Entry(string key, char size, int col, int row) { return Entry(key, size, col, row, null); }
+
+        public static string Entry(string key, char size, int col, int row, string group)
         {
-            return key + "|" + size + (col >= 0 && row >= 0 ? "|" + col + "," + row : "");
+            bool place = col >= 0 && row >= 0;
+            return key + "|" + size + (place || !string.IsNullOrEmpty(group) ? "|" + (place ? col + "," + row : "") : "") +
+                   (string.IsNullOrEmpty(group) ? "" : "|" + group);
+        }
+
+        /// <summary>The id of the dashboard group a tile is in ("" = none).</summary>
+        public static string GroupOf(string tile)
+        {
+            var parts = tile.Split('|');
+            return parts.Length >= 4 ? parts[3] : "";
+        }
+
+        // dashboard groups: "id|name|collapsed"
+        public static string GroupId(string g) { return g.Split('|')[0]; }
+        public static string GroupName(string g) { var p = g.Split('|'); return p.Length > 1 ? p[1] : "Group"; }
+        public static bool GroupCollapsed(string g) { var p = g.Split('|'); return p.Length > 2 && p[2] == "1"; }
+        public static string Group(string id, string name, bool collapsed) { return id + "|" + (name ?? "").Replace("|", "/").Trim() + "|" + (collapsed ? "1" : "0"); }
+
+        public string NewGroup(string name)
+        {
+            int n = 1;
+            while (groups.Exists(g => GroupId(g) == "g" + n)) n++;
+            groups.Add(Group("g" + n, name, false));
+            return "g" + n;
         }
 
         public int IndexOf(string key) { var l = Layout; for (int i = 0; i < l.Count; i++) if (KeyOf(l[i]) == key) return i; return -1; }
@@ -167,6 +194,7 @@ namespace Vitals
                 d["intervalMs"] = intervalMs; d["historyMinutes"] = historyMinutes; d["chartSeconds"] = chartSeconds;
                 d["fahrenheit"] = fahrenheit; d["alwaysOnTop"] = alwaysOnTop;
                 d["tiles"] = new List<object>(tiles.ToArray());
+                d["groups"] = new List<object>(groups.ToArray());
                 d["chartFill"] = chartFill; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
                 d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck;

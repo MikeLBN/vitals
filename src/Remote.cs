@@ -173,7 +173,8 @@ namespace Vitals
                     procs.Add(new Proc
                     {
                         Pid = (int)Json.Num(d, "pid", 0), Name = Json.Str(d, "name") ?? "?", Cpu = (float)Json.Num(d, "cpu", 0),
-                        PrivateWs = (long)Json.Num(d, "mem", 0), Io = (float)Json.Num(d, "io", 0), Threads = (int)Json.Num(d, "threads", 0)
+                        PrivateWs = (long)Json.Num(d, "mem", 0), Io = (float)Json.Num(d, "io", 0), Threads = (int)Json.Num(d, "threads", 0),
+                        HasWindow = Json.Bool(d, "app", false), WindowTitle = Json.Str(d, "title"), ParentPid = (int)Json.Num(d, "parent", 0)
                     });
                 }
             }
@@ -208,7 +209,9 @@ namespace Vitals
                     var p = procs[i];
                     if (i > 0) sb.Append(',');
                     sb.Append("{\"pid\":").Append(p.Pid.ToString(inv)).Append(",\"name\":").Append(Q(p.Name)).Append(",\"cpu\":").Append(p.Cpu.ToString("0.##", inv))
-                      .Append(",\"mem\":").Append(p.PrivateWs.ToString(inv)).Append(",\"io\":").Append(p.Io.ToString("0", inv)).Append(",\"threads\":").Append(p.Threads.ToString(inv)).Append('}');
+                      .Append(",\"mem\":").Append(p.PrivateWs.ToString(inv)).Append(",\"io\":").Append(p.Io.ToString("0", inv)).Append(",\"threads\":").Append(p.Threads.ToString(inv)).Append(",\"parent\":").Append(p.ParentPid.ToString(inv));
+                    if (p.HasWindow) sb.Append(",\"app\":true,\"title\":").Append(Q(p.WindowTitle));
+                    sb.Append('}');
                 }
                 sb.Append(']');
             }

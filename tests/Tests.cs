@@ -51,6 +51,8 @@ namespace Vitals
             Section("Watching a PC that only runs Libre Hardware Monitor"); RemoteLhmTests();
             Section("Dashboard tiles"); TileTests();
             Section("Moving and resizing tiles keeps the others in place"); DragTests();
+            Section("Dashboard groups"); GroupTests();
+            Section("Processes: apps, background and groups"); ProcessGroupTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -638,6 +640,82 @@ namespace Vitals
             int c0, r0; Check(Config.PlaceOf("gauge:CpuLoad|x|3,4", out c0, out r0) && c0 == 3 && r0 == 4 && !Config.PlaceOf("gauge:CpuLoad|s", out c0, out r0), "place is optional");
         }
 
+        static void GroupTests()
+        {
+            var cfg = new Config();
+            var hub = new Hub(cfg);
+            hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            var before = Cells(dash.Placed(1400));
+            string id = cfg.NewGroup("Temperatures");
+            Check(id == "g1" && Config.GroupName(cfg.groups[0]) == "Temperatures" && !Config.GroupCollapsed(cfg.groups[0]), "a new group");
+            dash.Placed(1400);
+            dash.DropForTest("gauge:CpuTemp", id, 0, 0);
+            var after = Cells(dash.Placed(1400));
+            Check(dash.GroupOfForTest("gauge:CpuTemp") == id && after["gauge:CpuTemp"] == "0,0,1,1", "a tile dragged into the group: " + after["gauge:CpuTemp"]);
+            bool same = true;
+            foreach (var kv in before) if (kv.Key != "gauge:CpuTemp" && after[kv.Key] != kv.Value) same = false;
+            Check(same, "the tiles outside it stay where they were, with an empty slot where it was");
+            dash.DropForTest("gauge:CpuPower", id, 1, 0);
+            Check(dash.GroupOfForTest("gauge:CpuPower") == id && Cells(dash.Placed(1400))["gauge:CpuPower"] == "1,0,1,1", "a second tile next to it");
+            // close it: saved, and a tile dropped on a closed group goes under its others
+            dash.SetCollapsedForTest(id, true);
+            Check(Config.GroupCollapsed(cfg.groups[0]), "closing is saved");
+            dash.DropForTest("gauge:GpuPower", id, 5, 0);
+            Check(dash.GroupOfForTest("gauge:GpuPower") == id && Cells(dash.Placed(1400))["gauge:GpuPower"] == "0,1,1,1", "dropped on a closed group: under its other tiles: " + Cells(dash.Placed(1400))["gauge:GpuPower"]);
+            dash.SetCollapsedForTest(id, false);
+            Check(!Config.GroupCollapsed(cfg.groups[0]), "opening is saved");
+            // saved and read back
+            string file = Path.Combine(Path.GetTempPath(), "vitals-test-" + Guid.NewGuid().ToString("N") + ".json");
+            cfg.Save(file);
+            var back = Config.Load(file);
+            File.Delete(file);
+            Check(back.groups.Count == 1 && Config.GroupName(back.groups[0]) == "Temperatures" && Config.GroupOf(back.Layout[back.IndexOf("gauge:CpuTemp")]) == id, "groups and their tiles are kept in the settings file");
+            // removing the group keeps its tiles, under the others
+            var outside = Cells(dash.Placed(1400));
+            dash.RemoveGroupForTest(id);
+            var gone = Cells(dash.Placed(1400));
+            Check(cfg.groups.Count == 0 && dash.GroupOfForTest("gauge:CpuTemp") == "" && gone.ContainsKey("gauge:CpuPower"), "removing a group keeps its tiles");
+            int maxRow = 0;
+            foreach (var kv in outside) if (dash.GroupOfForTest(kv.Key) == "" && kv.Key != "gauge:CpuTemp" && kv.Key != "gauge:CpuPower" && kv.Key != "gauge:GpuPower")
+                { var a = kv.Value.Split(','); maxRow = Math.Max(maxRow, int.Parse(a[1]) + int.Parse(a[3])); }
+            Check(int.Parse(gone["gauge:CpuTemp"].Split(',')[1]) >= maxRow && NoOverlap(dash.Placed(1400)), "they go under the other tiles, nothing overlaps");
+            Check(Config.Entry("gauge:CpuLoad", 's', -1, -1, "g2") == "gauge:CpuLoad|s||g2" && Config.GroupOf("gauge:CpuLoad|s||g2") == "g2" && Config.SizeOf("gauge:CpuLoad|s||g2") == 's', "a group without a place reads back");
+        }
+
+        static void ProcessGroupTests()
+        {
+            var started = new List<Process>();
+            using (var form = new Form { Text = "Vitals test window", ShowInTaskbar = true, Width = 300, Height = 200 })
+            {
+                try
+                {
+                    for (int i = 0; i < 3; i++)
+                        started.Add(Process.Start(new ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true }));
+                    form.Show();
+                    for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                    var view = new ProcessesView(new Hub(new Config()));
+                    view.RefreshForTest();
+                    var rows = view.RowsForTest();
+                    int apps = rows.IndexOf("Section:Apps"), bg = rows.IndexOf("Section:Background processes");
+                    Check(apps == 0 && bg > apps, "Apps first, then Background processes (" + apps + ", " + bg + ")");
+                    int me = rows.FindIndex(r => r.StartsWith("Proc:Tests") || r.StartsWith("Group:Tests"));
+                    Check(me > apps && me < bg, "this test, which has a window, is under Apps");
+                    int ping = rows.FindIndex(r => r.StartsWith("Group:PING.EXE×", StringComparison.OrdinalIgnoreCase));
+                    Check(ping > bg, "three ping.exe are one group under Background processes: " + (ping >= 0 ? rows[ping] : "-"));
+                    Check(ping >= 0 && int.Parse(rows[ping].Substring(rows[ping].IndexOf('×') + 1)) >= 3, "with all three in it");
+                    Check(!rows.Exists(r => r.StartsWith("Proc:PING.EXE", StringComparison.OrdinalIgnoreCase)), "the instances are hidden until the group is opened");
+                    view.OpenGroupForTest("ping.exe");
+                    rows = view.RowsForTest();
+                    Check(rows.FindAll(r => r.StartsWith("Proc:PING.EXE", StringComparison.OrdinalIgnoreCase)).Count >= 3, "opening the group shows each one");
+                }
+                finally
+                {
+                    foreach (var p in started) try { if (!p.HasExited) p.Kill(); } catch { }
+                }
+            }
+        }
+
         static int LiveLhm(string url)
         {
             var c = new LhmClient { BaseUrl = url };
@@ -740,6 +818,22 @@ namespace Vitals
                 cfg.tiles.Add(k + "|s");
             Shoot(hub, outDir, "dashboard-small-tiles", new Size(1440, 700), 0, null);
             cfg.tiles = keep;
+            // groups: two named groups, one closed
+            string gTemps = cfg.NewGroup("Temperatures"), gNet = cfg.NewGroup("Network and disks");
+            var grouped = new List<string>(keep);
+            for (int i = 0; i < grouped.Count; i++)
+            {
+                string k = Config.KeyOf(grouped[i]);
+                if (k == "gauge:CpuTemp") grouped[i] = Config.Entry(k, 's', 0, 0, gTemps);
+                else if (k == "gauge:GpuTemp") grouped[i] = Config.Entry(k, 's', 1, 0, gTemps);
+                else if (k == "card:fans") grouped[i] = Config.Entry(k, 'w', 3, 0, gTemps);
+                else if (k == "chart:net") grouped[i] = Config.Entry(k, 'w', 0, 0, gNet);
+                else if (k == "chart:disk") grouped[i] = Config.Entry(k, 'w', 2, 0, gNet);
+            }
+            cfg.tiles = grouped;
+            cfg.groups[1] = Config.Group(gNet, "Network and disks", true);
+            Shoot(hub, outDir, "dashboard-groups", new Size(1440, 1480), 0, null);
+            cfg.tiles = keep; cfg.groups.Clear();
             Shoot(hub, outDir, "processes", new Size(1440, 940), 2, null);
             Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);
             Shoot(hub, outDir, "settings-full", new Size(1100, 3600), 3, null);
