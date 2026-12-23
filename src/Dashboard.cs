@@ -984,7 +984,7 @@ namespace Vitals
             else
             {
                 head = "Libre Hardware Monitor isn't sending data, so temperatures, fans and power are missing.";
-                sub = "Start Libre Hardware Monitor, then in its menu click Options › Remote Web Server › Run. Click here for the setup steps.";
+                sub = "Start it and turn on Options › Remote Web Server › Run.";
             }
             Draw.TextFit(g, head, Theme.Bold(13.5f), Theme.Text, R.X + Theme.F(38), R.Y + Theme.F(13), R.Width - Theme.F(60), 0);
             Draw.TextFit(g, sub, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(38), R.Y + Theme.F(36), R.Width - Theme.F(60), 0);

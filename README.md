@@ -51,7 +51,7 @@ Make a shortcut to `Vitals.exe` with the other PC's address:
 3. In **Target**, after the closing quote, add a space and `--host` with the PC's name or IP, for example `"C:\Tools\Vitals\Vitals.exe" --host 192.168.1.20`.
 4. Click **OK** and rename the shortcut, for example `Vitals - Office PC`.
 
-On the other PC, either turn on **Settings › Share this PC's data** in its Vitals (then you also get its Processes page, read-only), or run its Libre Hardware Monitor with **Options › Remote Web Server › Run** (then you get what Libre Hardware Monitor reads; no Windows counters from your own PC are mixed in).
+On the other PC, either turn on **Settings › Sharing › Share this PC** in its Vitals (then you also get its Processes page, read-only), or run its Libre Hardware Monitor with **Options › Remote Web Server › Run** (then you get what Libre Hardware Monitor reads; no Windows counters from your own PC are mixed in).
 
 | Option | What it does |
 |---|---|
@@ -64,7 +64,7 @@ Each watched PC gets its own window and its own settings file next to the exe (`
 
 ## Sharing this PC (optional, off by default)
 
-**Settings › Share this PC's data › Share on the network** makes Vitals answer on port 8086 (changeable):
+**Settings › Sharing › Share this PC** makes Vitals answer on port 8086 (changeable):
 
 - Other PCs' Vitals can watch this one with `--host`.
 - Any browser on your network can open `http://<this PC's address>:8086` for a live web dashboard: gauges, network and disk speeds, a sortable process list and every sensor with its lowest and highest values. It pauses while the browser tab is hidden.
@@ -88,11 +88,11 @@ Without Libre Hardware Monitor, Vitals still shows everything Windows provides.
 
 ## Updates
 
-Vitals checks the public releases of this repository when it starts and every 12 hours, and shows **Update to vX.Y.Z** in the top bar when there's a newer one. Click it to download and restart; nothing installs without your click. No GitHub account or token is needed, and only the version check goes to GitHub. **Settings › Updates** has **Check for updates**, **Open releases page** and a switch to turn the automatic check off.
+Vitals checks the public releases of this repository when it starts and every 12 hours, and shows **Update to vX.Y.Z** in the top bar when there's a newer one. Click it to download and restart; nothing installs without your click. No GitHub account or token is needed, and only the version check goes to GitHub. **Settings › Updates** has **Check now**, **Releases** and **Check automatically**.
 
 ### Libre Hardware Monitor updates
 
-At the same time, Vitals checks which Libre Hardware Monitor runs on this PC (the copy in its own folder, portable or not) against the newest release at [github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases). When a newer one is out, **Update LHM to vX.Y.Z** appears in the top bar, and **Settings › Updates** has **Update Libre Hardware Monitor**. After you confirm, Vitals:
+At the same time, Vitals checks which Libre Hardware Monitor runs on this PC (the copy in its own folder, portable or not) against the newest release at [github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases). When a newer one is out, **Update LHM to vX.Y.Z** appears in the top bar, and **Settings › Updates › Libre Hardware Monitor** has **Update**. After you confirm, Vitals:
 
 1. downloads the official zip from that page and checks it (the SHA-256 that GitHub lists for the file, and the version of the exe inside),
 2. closes Libre Hardware Monitor, writes the new files over the old ones in the same folder and keeps its settings file (`LibreHardwareMonitor.config`),

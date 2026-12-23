@@ -75,7 +75,6 @@ namespace Vitals
                 hub.Cfg.procSteady = !hub.Cfg.procSteady;
                 ShowSteady();
                 resort = true; Rebuild(); Invalidate();
-                Say(hub.Cfg.procSteady ? "Steady order: rows keep their places, and new processes go to the end. Click a column heading to sort again." : "Live order: rows follow the sort again (they still hold still while the pointer is on the list).");
                 if (Changed != null) Changed(this, EventArgs.Empty);
             };
             Controls.Add(search); Controls.Add(steadyBtn); Controls.Add(endBtn); Controls.Add(treeBtn);
@@ -491,9 +490,7 @@ namespace Vitals
                 Draw.FillRound(g, new RectangleF(Width - Theme.F(12), sy, Theme.F(4), th), Theme.F(2), Theme.A(Theme.Text3, 120));
             }
             float cpuSum = 0; foreach (var p in Source) cpuSum += p.Cpu;
-            string foot = ReadOnly
-                ? Source.Count + " processes on " + hub.MachineName + " · CPU " + cpuSum.ToString("0", Units.US) + "% · read-only: processes on another PC can't be ended from here"
-                : Source.Count + " processes · CPU " + cpuSum.ToString("0", Units.US) + "% · rows hold still while the pointer is on them" + (hub.Cfg.procSteady ? " · Steady order: click a heading to sort again" : "") + " · click the arrow to open a group · right-click for more · Delete ends the selection · memory is private working set, like Task Manager";
+            string foot = Source.Count + " processes" + (ReadOnly ? " on " + hub.MachineName : "") + " · CPU " + cpuSum.ToString("0", Units.US) + "%" + (ReadOnly ? " · read-only" : "");
             if (message != null && DateTime.Now < messageUntil) Draw.TextFit(g, message, Theme.Bold(12.5f), Theme.Warn, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
             else Draw.TextFit(g, foot, Theme.Font(12), Theme.Text3, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
         }
