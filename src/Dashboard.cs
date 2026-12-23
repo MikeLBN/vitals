@@ -104,6 +104,7 @@ namespace Vitals
             public bool Collapsed;
             public float T = 1;              // 1 open, 0 closed; animates between
             public RectangleF Header;
+            public float HY = float.NaN;     // where the heading is drawn now: slides toward Header.Y
             public float GridTop, Bottom;
             public int Rows;
             public readonly List<Tile> Tiles = new List<Tile>();
@@ -113,6 +114,10 @@ namespace Vitals
         Section dropSection;                // while dragging: where the tile lands
         bool dropAppend;                    // dropping on a closed group: put it after its last row
         Section hoverHeader;
+        // dragging a group by its heading
+        Section downHeader, dragGroup;
+        int groupDropIndex;                 // where it lands among the groups (0 = first group)
+        float groupGrabY;                   // mouse Y (content) minus heading Y at the start
 
         void DoLayout()
         {
@@ -226,6 +231,12 @@ namespace Vitals
                 if (t.D.IsEmpty || resized || snap || (dragging && t == drag)) t.D = t.R;
                 else if (t.D != t.R) StartAnim();
             }
+            foreach (var sc in sections)
+            {
+                if (sc.Header.IsEmpty) continue;
+                if (float.IsNaN(sc.HY) || resized || snap) sc.HY = sc.Header.Y;
+                else if (sc.HY != sc.Header.Y) StartAnim();
+            }
             scroll = Math.Max(0, Math.Min(scroll, contentHeight - Height));
         }
 
@@ -300,14 +311,47 @@ namespace Vitals
             if (moving != null && target != moving.S && target.Collapsed) { col = 0; row = EndRow(target); }
             col = Math.Max(0, Math.Min(col, cols - w)); row = Math.Max(0, row);
             Dictionary<Tile, Point> place = moving != null ? MakeRoom(target, moving, col, row, w, h) : new Dictionary<Tile, Point>();
+            Save(place, moving, target, size, null);
+        }
+
+        /// <summary>Writes every shown tile's place, group and size; rows that end up with no tile at all are removed
+        /// (the rows under them move up). Gaps inside a row that still has tiles stay.</summary>
+        void Save(Dictionary<Tile, Point> place, Tile moving, Section target, char size, Tile removed)
+        {
+            var l = hub.Cfg.Layout;
+            var final = new Dictionary<Tile, Point>();
+            var sectionOf = new Dictionary<Tile, Section>();
+            var heights = new Dictionary<Tile, int>();
             foreach (var t in tiles)
             {
-                if (t.Index >= l.Count) continue;
+                if (t == removed) continue;
                 Point p;
                 if (!place.TryGetValue(t, out p)) p = new Point(t.Col, t.Row);
-                var sc = t == moving ? target : t.S;
-                l[t.Index] = Config.Entry(t.Key, t == moving ? size : t.Size, p.X, p.Y, sc.Id);
+                final[t] = p;
+                sectionOf[t] = t == moving ? target : t.S;
+                heights[t] = t == moving ? Rows(size) : t.H;
             }
+            // which rows of each part have any tile in them
+            var usedRows = new Dictionary<Section, HashSet<int>>();
+            foreach (var kv in final)
+            {
+                HashSet<int> u;
+                if (!usedRows.TryGetValue(sectionOf[kv.Key], out u)) usedRows[sectionOf[kv.Key]] = u = new HashSet<int>();
+                for (int r = kv.Value.Y; r < kv.Value.Y + heights[kv.Key]; r++) u.Add(r);
+            }
+            foreach (var t in new List<Tile>(final.Keys))
+            {
+                var u = usedRows[sectionOf[t]];
+                int empty = 0;
+                for (int r = 0; r < final[t].Y; r++) if (!u.Contains(r)) empty++;
+                final[t] = new Point(final[t].X, final[t].Y - empty);
+            }
+            foreach (var t in tiles)
+            {
+                if (t == removed || t.Index >= l.Count) continue;
+                l[t.Index] = Config.Entry(t.Key, t == moving ? size : t.Size, final[t].X, final[t].Y, sectionOf[t].Id);
+            }
+            if (removed != null && removed.Index < l.Count) l.RemoveAt(removed.Index);
             Changed();
         }
 
@@ -386,6 +430,8 @@ namespace Vitals
             for (int i = 0; i < l.Count; i++) if (Config.GroupOf(l[i]) == sc.Id) l[i] = Config.Entry(Config.KeyOf(l[i]), Config.SizeOf(l[i]), -1, -1, "");
             hub.Cfg.groups.RemoveAll(x => Config.GroupId(x) == sc.Id);
             Changed();
+            DoLayout();
+            Save(new Dictionary<Tile, Point>(), null, null, 's', null);    // no empty rows left behind
         }
 
         Section NewGroupFor(Tile t)
@@ -445,6 +491,12 @@ namespace Vitals
             }
             if (folding) { Position(true); Invalidate(); sliding = true; }
             float k = 1f - (float)Math.Exp(-dt / 55.0);
+            foreach (var sc in sections)
+            {
+                if (sc.Header.IsEmpty || float.IsNaN(sc.HY) || sc.HY == sc.Header.Y) continue;
+                float d = sc.Header.Y - sc.HY;
+                if (Math.Abs(d) < 0.6f) sc.HY = sc.Header.Y; else { sc.HY += d * k; sliding = true; }
+            }
             foreach (var t in tiles)
             {
                 if (t.D == t.R || (dragging && t == drag)) continue;
@@ -483,6 +535,16 @@ namespace Vitals
         protected override void OnMouseMove(MouseEventArgs e)
         {
             mouse = e.Location;
+            if (downHeader != null && e.Button == MouseButtons.Left)
+            {
+                if (dragGroup == null && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
+                {
+                    dragGroup = downHeader; Close(); open = null; openT = 0; hover = null;
+                    groupGrabY = downAt.Y + scroll - dragGroup.Header.Y;
+                    groupDropIndex = sections.IndexOf(dragGroup) - 1;
+                }
+                if (dragGroup != null) { MoveGroupDrag(e.Location); Invalidate(); return; }
+            }
             if (downTile != null && e.Button == MouseButtons.Left)
             {
                 if (!dragging && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
@@ -513,6 +575,39 @@ namespace Vitals
                 Invalidate(Rectangle.Round(new RectangleF(r.X - 2, r.Y - scroll - 2, r.Width + 4, r.Height + 4)));
             }
             base.OnMouseMove(e);
+        }
+
+        void MoveGroupDrag(Point p)
+        {
+            // the place among the other groups whose middle the dragged heading has passed
+            float y = p.Y + scroll - groupGrabY;
+            int idx = 0;
+            for (int i = 1; i < sections.Count; i++)
+            {
+                var sc = sections[i];
+                if (sc == dragGroup) continue;
+                float mid = (sc.Header.Y + sc.Bottom) / 2;
+                if (y > mid) idx++;
+            }
+            if (p.Y > Height - Theme.F(40) && scroll < contentHeight - Height) scroll = Math.Min(contentHeight - Height, scroll + Theme.F(24));
+            else if (p.Y < Theme.F(40) && scroll > 0) scroll = Math.Max(0, scroll - Theme.F(24));
+            groupDropIndex = idx;
+        }
+
+        void EndGroupDrag(bool drop)
+        {
+            var sc = dragGroup;
+            dragGroup = null; downHeader = null;
+            if (sc == null) return;
+            var g = hub.Cfg.groups;
+            int from = g.FindIndex(x => Config.GroupId(x) == sc.Id);
+            if (drop && from >= 0 && groupDropIndex != from)
+            {
+                var item = g[from]; g.RemoveAt(from);
+                g.Insert(Math.Max(0, Math.Min(groupDropIndex, g.Count)), item);
+                Changed();
+            }
+            Invalidate();
         }
 
         Section HeaderAt(PointF p)
@@ -577,14 +672,20 @@ namespace Vitals
             {
                 downTile = TileAt(e.Location); downAt = e.Location; dragging = false;
                 var hs = HeaderAt(e.Location);
-                if (hs != null && downTile == null) SetCollapsed(hs, !hs.Collapsed);     // click a group's heading to close or open it
+                downHeader = downTile == null ? hs : null;     // a click opens or closes it; a drag moves the group
             }
             base.OnMouseDown(e);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left)
+            if (e.Button == MouseButtons.Left && (dragGroup != null || downHeader != null))
+            {
+                if (dragGroup != null) EndGroupDrag(true);
+                else { var hs = downHeader; downHeader = null; if (hs == HeaderAt(e.Location)) SetCollapsed(hs, !hs.Collapsed); }
+                downTile = null;
+            }
+            else if (e.Button == MouseButtons.Left)
             {
                 if (dragging) EndDrag(true);
                 else if (downTile != null && downTile == TileAt(e.Location))
@@ -615,6 +716,7 @@ namespace Vitals
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Escape && dragging) EndDrag(false);     // Esc puts it back
+            if (e.KeyCode == Keys.Escape && dragGroup != null) EndGroupDrag(false);
             base.OnKeyDown(e);
         }
 
@@ -634,7 +736,12 @@ namespace Vitals
             if (!Visible) { hoverTimer.Stop(); animTimer.Stop(); dwellTimer.Stop(); open = null; openT = 0; dragging = false; drag = null; foreach (var t in tiles) t.D = t.R; }
         }
 
-        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (dragging && !Capture) EndDrag(false); }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (dragging && !Capture) EndDrag(false);
+            if (dragGroup != null && !Capture) EndGroupDrag(false);
+        }
 
         void Menu(Tile t, Point at)
         {
@@ -661,7 +768,7 @@ namespace Vitals
                     it.Checked = sc == t.S;
                 }
                 Menus.Item(mv, "New group…", () => NewGroupFor(t));
-                Menus.Item(m, "Remove tile", () => { if (t.Index < l.Count) { l.RemoveAt(t.Index); Changed(); } });
+                Menus.Item(m, "Remove tile", () => { if (t.Index < l.Count) Save(new Dictionary<Tile, Point>(), null, null, 's', t); });
                 var s = t.Target(hub);
                 if (s != null) Menus.Item(m, "Open in Sensors", () => { if (SensorClicked != null) SensorClicked(s); });
                 m.Items.Add(new ToolStripSeparator());
@@ -740,7 +847,7 @@ namespace Vitals
             if (tiles.Count == 0 && hub.Sensors.Count > 0)
                 Draw.Text(g, "No tiles. Right-click here and choose Add tile.", Theme.Font(13), Theme.Text3, pad, (banner.IsEmpty ? pad : banner.Bottom + gap) + Theme.F(10), 0);
 
-            foreach (var sc in sections) if (!sc.Header.IsEmpty && sc.Header.IntersectsWith(clip)) PaintHeader(g, sc);
+            foreach (var sc in sections) if (!sc.Header.IsEmpty && sc != dragGroup) PaintHeader(g, sc, sc.HY - sc.Header.Y);
             if (dragging && drag != null)
             {
                 // every free slot, faintly, so gaps can be planned
@@ -767,7 +874,7 @@ namespace Vitals
             }
             foreach (var t in tiles)
             {
-                if (t == open || t == drag || t.S.T <= 0.001f || !t.D.IntersectsWith(clip)) continue;
+                if (t == open || t == drag || t.S == dragGroup || t.S.T <= 0.001f || !t.D.IntersectsWith(clip)) continue;
                 if (t.S.T < 0.999f)
                 {
                     // a group opening or closing: its tiles show only inside its shrinking area
@@ -784,6 +891,24 @@ namespace Vitals
                 var r = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, drag.R.Width, drag.R.Height);
                 Shadow(g, r);
                 PaintTile(g, drag, r, drag.Size == 'x');
+            }
+            if (dragGroup != null)
+            {
+                // where the group lands: a line between the others
+                var others = new List<Section>();
+                for (int i = 1; i < sections.Count; i++) if (sections[i] != dragGroup) others.Add(sections[i]);
+                float ly = others.Count == 0 ? dragGroup.Header.Y : groupDropIndex < others.Count ? others[groupDropIndex].Header.Y - Theme.F(6) : others[others.Count - 1].Bottom + Theme.F(2);
+                Draw.FillRound(g, new RectangleF(pad, ly - Theme.F(2), Width - pad * 2, Theme.F(4)), Theme.F(2), Theme.Accent);
+                // the group itself follows the mouse, heading and tiles
+                float dy = mouse.Y + scroll - groupGrabY - dragGroup.Header.Y;
+                var st3 = g.Save();
+                g.TranslateTransform(0, dy);
+                var body = new RectangleF(dragGroup.Header.X - Theme.F(6), dragGroup.Header.Y - Theme.F(4), dragGroup.Header.Width + Theme.F(12), Math.Max(dragGroup.Header.Height, dragGroup.Bottom - dragGroup.Header.Y) + Theme.F(8));
+                Shadow(g, body);
+                Draw.FillRound(g, body, Theme.F(14), Theme.Bg);
+                PaintHeader(g, dragGroup, 0);
+                foreach (var t in dragGroup.Tiles) if (dragGroup.T > 0.001f) PaintTile(g, t, t.R, t.Size == 'x');
+                g.Restore(st3);
             }
             if (open != null)
             {
@@ -812,9 +937,10 @@ namespace Vitals
                 using (var p = Theme.Round(r, Theme.F(12))) using (var pen = new Pen(Theme.A(Theme.Accent, t == open ? (int)(70 + 80 * openT) : 60), Theme.F(1.2f))) g.DrawPath(pen, p);
         }
 
-        void PaintHeader(Graphics g, Section sc)
+        void PaintHeader(Graphics g, Section sc, float dy)
         {
             var r = sc.Header;
+            r.Offset(0, dy);
             bool hv = sc == hoverHeader || (dragging && dropSection == sc);
             if (hv) Draw.FillRound(g, r, Theme.F(10), Theme.Panel);
             // the arrow turns as the group opens and closes
@@ -1772,6 +1898,16 @@ namespace Vitals
 
         public void SetCollapsedForTest(string group, bool collapsed) { var sc = sections.Find(x => x.Id == group); if (sc != null) SetCollapsed(sc, collapsed); layoutVersion = -1; DoLayout(); }
         public void RemoveGroupForTest(string group) { var sc = sections.Find(x => x.Id == group); if (sc != null) RemoveGroup(sc); layoutVersion = -1; DoLayout(); }
+        /// <summary>What dragging a group's heading to a new place does, for the tests.</summary>
+        public void MoveGroupForTest(string group, int index)
+        {
+            dragGroup = sections.Find(x => x.Id == group); groupDropIndex = index;
+            EndGroupDrag(true);
+            layoutVersion = -1; DoLayout();
+        }
+
+        public void RemoveTileForTest(string key) { foreach (var t in tiles) if (t.Key == key) { Save(new Dictionary<Tile, Point>(), null, null, 's', t); break; } layoutVersion = -1; DoLayout(); }
+
         public string GroupOfForTest(string key) { foreach (var t in tiles) if (t.Key == key) return t.S.Id; return null; }
 
         /// <summary>What Size › … in the menu does, for the tests.</summary>

@@ -52,6 +52,7 @@ namespace Vitals
             Section("Dashboard tiles"); TileTests();
             Section("Moving and resizing tiles keeps the others in place"); DragTests();
             Section("Dashboard groups"); GroupTests();
+            Section("Empty rows and moving groups"); RowTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
@@ -571,10 +572,13 @@ namespace Vitals
             var before = Cells(dash.Placed(1400));       // 8 columns
             var order = new List<string>(); foreach (var e in cfg.Layout) order.Add(Config.KeyOf(e));
 
-            // a small tile dropped on an empty cell far below: nothing else moves
+            // a small tile dropped on an empty cell far below: nothing else moves, and it lands right under the others
+            // (rows with nothing in them don't stay)
+            int lowest = 0;
+            foreach (var kv in before) { var a = kv.Value.Split(','); lowest = Math.Max(lowest, int.Parse(a[1]) + int.Parse(a[3])); }
             dash.DropForTest("gauge:CpuLoad", 7, 8);
             var after = Cells(dash.Placed(1400));
-            Check(after["gauge:CpuLoad"] == "7,8,1,1", "the dropped tile lands where it was dropped: " + after["gauge:CpuLoad"]);
+            Check(after["gauge:CpuLoad"] == "7," + lowest + ",1,1", "the dropped tile lands in its column, under the others, no empty rows between: " + after["gauge:CpuLoad"]);
             bool same = true;
             foreach (var kv in before) if (kv.Key != "gauge:CpuLoad" && after[kv.Value == null ? kv.Key : kv.Key] != kv.Value) { same = false; Console.WriteLine("         moved: " + kv.Key + " " + kv.Value + " -> " + after[kv.Key]); }
             Check(same, "every other tile stays where it was (no tile jumps into the hole it left)");
@@ -639,6 +643,31 @@ namespace Vitals
             Check(Cells(new Dashboard(h3).Placed(1400))["chart:cpu"] == "0,1,2,2", "a layout without places is packed as before");
             Check(Config.KeyOf("sensor:lhm:/cpu/0/load/1|s|3,4") == "sensor:lhm:/cpu/0/load/1" && Config.SizeOf("gauge:CpuLoad|x|3,4") == 'x', "reads key, size and place");
             int c0, r0; Check(Config.PlaceOf("gauge:CpuLoad|x|3,4", out c0, out r0) && c0 == 3 && r0 == 4 && !Config.PlaceOf("gauge:CpuLoad|s", out c0, out r0), "place is optional");
+        }
+
+        static void RowTests()
+        {
+            var cfg = new Config();
+            cfg.tiles = new List<string> { "gauge:CpuLoad|s|0,0", "gauge:CpuTemp|s|2,0", "gauge:GpuLoad|s|0,1", "gauge:MemLoad|s|0,2", "chart:cpu|w|0,3" };
+            var hub = new Hub(cfg); hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            dash.Placed(1400);
+            // move the only tile of row 1 up into row 0: row 1 goes, the rows under it move up
+            dash.DropForTest("gauge:GpuLoad", 3, 0);
+            var c = Cells(dash.Placed(1400));
+            Check(c["gauge:GpuLoad"] == "3,0,1,1" && c["gauge:MemLoad"] == "0,1,1,1" && c["chart:cpu"] == "0,2,2,1", "an emptied row is removed, the rows under it move up: " + c["gauge:MemLoad"] + " " + c["chart:cpu"]);
+            Check(c["gauge:CpuLoad"] == "0,0,1,1" && c["gauge:CpuTemp"] == "2,0,1,1", "the gap inside a row that still has tiles stays (column 1 of row 0)");
+            // removing the only tile of a row removes the row too
+            dash.RemoveTileForTest("gauge:MemLoad");
+            c = Cells(dash.Placed(1400));
+            Check(!c.ContainsKey("gauge:MemLoad") && c["chart:cpu"] == "0,1,2,1", "removing a row's last tile removes the row: " + c["chart:cpu"]);
+            // groups move by dragging their heading
+            string a = cfg.NewGroup("A"), b = cfg.NewGroup("B"), d = cfg.NewGroup("C");
+            dash.Placed(1400);
+            dash.MoveGroupForTest(d, 0);
+            Check(Config.GroupId(cfg.groups[0]) == d && Config.GroupId(cfg.groups[1]) == a && Config.GroupId(cfg.groups[2]) == b, "a group dragged to the top goes first");
+            dash.MoveGroupForTest(d, 2);
+            Check(Config.GroupId(cfg.groups[2]) == d, "and to the bottom");
         }
 
         static void GroupTests()
