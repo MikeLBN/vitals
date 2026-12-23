@@ -203,7 +203,7 @@ namespace Vitals
 
         // ---- painting ----
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Render(PaintEventArgs e)
         {
             Build();
             var g = e.Graphics;

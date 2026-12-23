@@ -41,7 +41,7 @@ If you turned on **Options › Remote Web Server › Authentication**, put the s
 
 Download `Vitals.zip` from the newest release, unzip it anywhere and double-click `Vitals.exe`. Nothing else to install: it runs on the .NET Framework 4.8 that comes with Windows 10 and 11.
 
-Settings are kept in `%APPDATA%\Vitals\settings.json`. History is kept in memory only.
+Vitals is portable: its settings are kept in `Vitals.settings.json` next to `Vitals.exe`, so the folder can be moved or copied to a USB drive, and nothing is written to the registry. Updates are downloaded into the same folder. Only if that folder can't be written to (for example inside Program Files) do settings go to `%APPDATA%\Vitals` instead; Settings › About says which. History is kept in memory only.
 
 ## Updates
 

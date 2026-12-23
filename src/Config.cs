@@ -19,20 +19,60 @@ namespace Vitals
         public bool fahrenheit = false;
         public bool alwaysOnTop = false;
         public List<string> pinned = new List<string>();
+        public List<string> pinAsGauge = new List<string>();   // pinned sensors shown as gauges (the rest as small cards)
+        public List<string> hidden = new List<string>();       // dashboard cards switched off ("gauge:CpuTemp", "chart:Network", "card:fans" …)
+        public int gaugeSize = 1;                              // 0 small, 1 medium, 2 large
+        public bool chartFill = true;                          // filled area under chart lines
         public int winX = int.MinValue, winY = int.MinValue, winW = 0, winH = 0;
         public bool winMax = false;
         public string updateToken = "";      // DPAPI-encrypted GitHub token (the repository is private)
         public bool autoUpdateCheck = true;
 
-        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vitals"); } }
-        public static string FilePath { get { return Path.Combine(Dir, "settings.json"); } }
+        // Portable: settings live next to Vitals.exe (any folder, a USB drive …). Only when that folder can't be written to
+        // (such as Program Files) do they go to %APPDATA%\Vitals instead, and Settings says so.
+        static string dir;
+        public static bool Portable { get; private set; }
+        public static string ExeDir { get { return AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/'); } }
+        public static string Dir
+        {
+            get
+            {
+                if (dir == null)
+                {
+                    if (Writable(ExeDir)) { dir = ExeDir; Portable = true; }
+                    else dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vitals");
+                }
+                return dir;
+            }
+        }
+
+        static bool Writable(string d)
+        {
+            try
+            {
+                string probe = Path.Combine(d, ".vitals-write-test-" + System.Diagnostics.Process.GetCurrentProcess().Id);
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Settings file: Vitals.settings.json, or Vitals.&lt;machine&gt;.settings.json for a window watching another PC.</summary>
+        public static string FilePath { get { return Path.Combine(Dir, "Vitals" + (Profile == null ? "" : "." + Profile) + ".settings.json"); } }
+        public static string Profile;     // set for remote windows (the address, made safe for a file name)
 
         public static Config Load(string path)
         {
             var c = new Config();
             try
             {
-                if (!File.Exists(path)) return c;
+                if (!File.Exists(path))
+                {
+                    // v1.0.1–1.0.3 kept settings in %APPDATA%\Vitals: take them over once (that file is left alone)
+                    string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vitals", "settings.json");
+                    if (Profile == null && File.Exists(old)) path = old; else return c;
+                }
                 var d = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
                 if (d == null) return c;
                 c.lhmUrl = Json.Str(d, "lhmUrl") ?? c.lhmUrl;
@@ -47,6 +87,10 @@ namespace Vitals
                 object p;
                 if (d.TryGetValue("pinned", out p) && p is List<object>)
                     foreach (var x in (List<object>)p) if (x is string && !c.pinned.Contains((string)x)) c.pinned.Add((string)x);
+                c.pinAsGauge = Strings(d, "pinAsGauge");
+                c.hidden = Strings(d, "hidden");
+                c.gaugeSize = Clamp((int)Json.Num(d, "gaugeSize", 1), 0, 2);
+                c.chartFill = Json.Bool(d, "chartFill", true);
                 c.winX = (int)Json.Num(d, "winX", int.MinValue);
                 c.winY = (int)Json.Num(d, "winY", int.MinValue);
                 c.winW = (int)Json.Num(d, "winW", 0);
@@ -57,6 +101,15 @@ namespace Vitals
             }
             catch { }
             return c;
+        }
+
+        static List<string> Strings(Dictionary<string, object> d, string key)
+        {
+            var l = new List<string>();
+            object p;
+            if (d.TryGetValue(key, out p) && p is List<object>)
+                foreach (var x in (List<object>)p) if (x is string && !l.Contains((string)x)) l.Add((string)x);
+            return l;
         }
 
         static int Clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -70,6 +123,9 @@ namespace Vitals
                 d["intervalMs"] = intervalMs; d["historyMinutes"] = historyMinutes; d["chartSeconds"] = chartSeconds;
                 d["fahrenheit"] = fahrenheit; d["alwaysOnTop"] = alwaysOnTop;
                 d["pinned"] = new List<object>(pinned.ToArray());
+                d["pinAsGauge"] = new List<object>(pinAsGauge.ToArray());
+                d["hidden"] = new List<object>(hidden.ToArray());
+                d["gaugeSize"] = gaugeSize; d["chartFill"] = chartFill;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
                 d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));

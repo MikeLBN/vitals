@@ -11,7 +11,8 @@ namespace Vitals
     public enum Role
     {
         CpuLoad, CpuTemp, CpuPower, CpuClock, GpuLoad, GpuTemp, GpuPower, GpuMemLoad, GpuClock,
-        MemLoad, MemUsed, MemTotal, NetDown, NetUp, DiskRead, DiskWrite, DiskActive, Uptime, Processes, Threads, Battery
+        MemLoad, MemUsed, MemTotal, NetDown, NetUp, DiskRead, DiskWrite, DiskActive, Uptime, Processes, Threads, Battery,
+        CpuCoresAvgClock, BusClock, GpuMemClock
     }
 
     sealed class Hub : IDisposable
@@ -30,7 +31,7 @@ namespace Vitals
         readonly Dictionary<string, Sensor> byId = new Dictionary<string, Sensor>();
         public readonly List<Sensor> Sensors = new List<Sensor>();
         readonly Dictionary<Role, List<Sensor>> candidates = new Dictionary<Role, List<Sensor>>();
-        public readonly List<Sensor> Fans = new List<Sensor>(), Cores = new List<Sensor>(), StorageTemps = new List<Sensor>(), Drives = new List<Sensor>();
+        public readonly List<Sensor> Fans = new List<Sensor>(), Cores = new List<Sensor>(), StorageTemps = new List<Sensor>(), Drives = new List<Sensor>(), CoreClocks = new List<Sensor>();
         public int Version { get; private set; }    // goes up when sensors are added
         public long Rounds { get; private set; }
 
@@ -188,7 +189,10 @@ namespace Vitals
             Cand(Role.GpuTemp, Gpu(SensorType.Temperature, "GPU Core", "GPU Hot Spot", "*"));
             Cand(Role.GpuPower, Gpu(SensorType.Power, "GPU Package", "GPU Power", "GPU Core", "*"));
             Cand(Role.GpuMemLoad, Gpu(SensorType.Load, "GPU Memory"));
-            Cand(Role.GpuClock, Gpu(SensorType.Clock, "GPU Core"));
+            Cand(Role.GpuClock, Gpu(SensorType.Clock, "GPU Core", "GPU Shader", "*"));
+            Cand(Role.GpuMemClock, Gpu(SensorType.Clock, "GPU Memory"));
+            Cand(Role.CpuCoresAvgClock, L(HardwareKind.Cpu, SensorType.Clock, "Cores (Average Effective)", "Cores (Average)", "CPU Cores"));
+            Cand(Role.BusClock, L(HardwareKind.Cpu, SensorType.Clock, "Bus Speed"));
             Cand(Role.MemLoad, W("mem/load"), L(HardwareKind.Memory, SensorType.Load, "Memory").FindAll(x => !x.HardwareId.StartsWith("/vram")));
             Cand(Role.MemUsed, W("mem/used"));
             Cand(Role.MemTotal, W("mem/total"));
@@ -202,7 +206,9 @@ namespace Vitals
             Cand(Role.Threads, W("sys/threads"));
             Cand(Role.Battery, W("sys/battery"), L(HardwareKind.Battery, SensorType.Level, "Charge Level", "*"));
 
-            Fans.Clear(); Cores.Clear(); StorageTemps.Clear(); Drives.Clear();
+            Fans.Clear(); Cores.Clear(); StorageTemps.Clear(); Drives.Clear(); CoreClocks.Clear();
+            foreach (var s in Sensors)
+                if (s.Source == "lhm" && s.Kind == HardwareKind.Cpu && s.Type == SensorType.Clock && IsCoreClock(s.Name)) CoreClocks.Add(s);
             foreach (var s in Sensors) if (s.Source == "lhm" && s.Type == SensorType.Fan) Fans.Add(s);
             foreach (var s in Sensors) if (s.Id.StartsWith("win:cpu/thread/")) Cores.Add(s);
             if (Cores.Count == 0)
@@ -212,6 +218,14 @@ namespace Vitals
                 if (s.Source == "lhm" && s.Kind == HardwareKind.Storage && s.Type == SensorType.Temperature && seenHw.Add(s.HardwareId)) StorageTemps.Add(s);
             foreach (var s in Sensors) if (s.Id.StartsWith("win:drive/") && s.Id.EndsWith("/used")) Drives.Add(s);
             Version++;
+        }
+
+        /// <summary>"Core #1", "P-Core #3", "E-Core #2", "CPU Core #4" (not averages, effective clocks or the bus).</summary>
+        static bool IsCoreClock(string n)
+        {
+            if (n.IndexOf("Effective", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Average", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            int h = n.IndexOf('#');
+            return h > 0 && n.Substring(0, h).TrimEnd().EndsWith("Core", StringComparison.OrdinalIgnoreCase);
         }
 
         void Cand(Role r, params List<Sensor>[] lists)

@@ -453,12 +453,10 @@ namespace Vitals
             }
             var lf = Theme.Font(10.5f);
             if (vals.Count == 0) { Text(g, "No values yet", lf, Theme.Text3, r.X + r.Width / 2, r.Y + r.Height / 2 - Theme.F(7), 1); return; }
-            float lo = float.MaxValue, hi = float.MinValue;
-            foreach (var v in vals) { lo = Math.Min(lo, v); hi = Math.Max(hi, v); }
-            if (hi - lo < 1e-3f) { lo -= 0.5f; hi += 0.5f; }
             int bins = Math.Max(6, Math.Min(32, (int)(r.Width / Theme.F(14))));
-            var counts = new int[bins];
-            foreach (var v in vals) counts[Math.Min(bins - 1, (int)((v - lo) / (hi - lo) * bins))]++;
+            float lo, hi;
+            var counts = Bins(vals, bins, out lo, out hi);
+            if (counts == null) { Text(g, "No values yet", lf, Theme.Text3, r.X + r.Width / 2, r.Y + r.Height / 2 - Theme.F(7), 1); return; }
             int max = 1; foreach (var n in counts) max = Math.Max(max, n);
             var plot = new RectangleF(r.X, r.Y, r.Width, r.Height - Theme.F(18));
             float bw = plot.Width / bins;
@@ -475,6 +473,35 @@ namespace Vitals
             using (var bp = new Pen(Theme.Grid)) g.DrawLine(bp, plot.X, plot.Bottom + 0.5f, plot.Right, plot.Bottom + 0.5f);
             Text(g, Units.Format(s.Type, Units.Fahrenheit && s.Type == SensorType.Temperature ? (lo - 32) * 5 / 9 : lo), lf, Theme.Text3, plot.X, plot.Bottom + Theme.F(3), 0);
             Text(g, Units.Format(s.Type, Units.Fahrenheit && s.Type == SensorType.Temperature ? (hi - 32) * 5 / 9 : hi), lf, Theme.Text3, plot.Right, plot.Bottom + Theme.F(3), 2);
+        }
+
+        /// <summary>Counts values into <paramref name="bins"/> equal ranges between the lowest and highest. Skips NaN and
+        /// infinity; all-equal values land in the middle bin. Null when there's no usable value.</summary>
+        public static int[] Bins(List<float> vals, int bins, out float lo, out float hi)
+        {
+            lo = float.NaN; hi = float.NaN;
+            if (bins < 1) bins = 1;
+            double l = double.MaxValue, h = double.MinValue; int n = 0;
+            foreach (var v in vals)
+            {
+                if (float.IsNaN(v) || float.IsInfinity(v)) continue;
+                if (v < l) l = v;
+                if (v > h) h = v;
+                n++;
+            }
+            if (n == 0) return null;
+            if (h - l < 1e-6 * Math.Max(1, Math.Abs(l))) { double pad = Math.Max(0.5, Math.Abs(l) * 0.01); l -= pad; h += pad; }
+            var counts = new int[bins];
+            double span = h - l;
+            foreach (var v in vals)
+            {
+                if (float.IsNaN(v) || float.IsInfinity(v)) continue;
+                double f = (v - l) / span * bins;
+                int i = double.IsNaN(f) ? 0 : (int)Math.Max(0, Math.Min(bins - 1, Math.Floor(f)));
+                counts[i]++;
+            }
+            lo = (float)l; hi = (float)h;
+            return counts;
         }
 
         // ---- icons (simple vector shapes) ----

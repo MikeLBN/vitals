@@ -63,6 +63,22 @@ namespace Vitals
             }
         }
 
+        public static string ErrorLog { get { return System.IO.Path.Combine(Config.Dir, "error.log"); } }
+        static DateTime lastQuiet = DateTime.MinValue;
+
+        /// <summary>Writes an error to error.log without a message box (at most once a minute).</summary>
+        public static void LogQuiet(Exception ex)
+        {
+            if (ex == null || DateTime.UtcNow < lastQuiet.AddMinutes(1)) return;
+            lastQuiet = DateTime.UtcNow;
+            try
+            {
+                System.IO.Directory.CreateDirectory(Config.Dir);
+                System.IO.File.AppendAllText(ErrorLog, DateTime.Now.ToString("u") + "  " + BuildInfo.Version + "  (drawing)\r\n" + ex + "\r\n\r\n");
+            }
+            catch { }
+        }
+
         static bool reporting;
         static void Report(Exception ex)
         {

@@ -50,7 +50,7 @@ namespace Vitals
 
         public void SetPage(int p) { if (p != Page) { Page = p; Invalidate(); if (PageChanged != null) PageChanged(this, EventArgs.Empty); } }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Render(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.Clear(Theme.Bg);

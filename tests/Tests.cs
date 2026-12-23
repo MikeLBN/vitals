@@ -40,6 +40,7 @@ namespace Vitals
             Section("A real data.json from Libre Hardware Monitor 0.9.6 on the build machine"); RealTests();
             Section("A real laptop's data.json (current Libre Hardware Monitor, anonymized)"); LaptopTests();
             Section("Finding Libre Hardware Monitor on this PC's own address"); DiscoveryTests();
+            Section("Histogram (values that crashed v1.0.1)"); HistogramTests();
             Section("History"); HistoryTests();
             Section("Updates"); UpdateTests();
             Section("Windows counters on this machine"); WindowsTests();
@@ -203,6 +204,39 @@ namespace Vitals
             }
             finally { listener.Stop(); }
         }
+
+        static void HistogramTests()
+        {
+            float lo, hi;
+            Check(Draw.Bins(new List<float>(), 10, out lo, out hi) == null, "no values");
+            Check(Draw.Bins(new List<float> { float.NaN, float.NaN }, 10, out lo, out hi) == null, "only NaN");
+            var c = Draw.Bins(new List<float> { 5 }, 10, out lo, out hi);
+            Check(c != null && Sum(c) == 1, "one value");
+            c = Draw.Bins(new List<float> { 42, 42, 42 }, 10, out lo, out hi);
+            Check(c != null && Sum(c) == 3 && lo < 42 && hi > 42, "all equal");
+            c = Draw.Bins(new List<float> { 1, float.PositiveInfinity, float.NegativeInfinity, 2, float.NaN }, 10, out lo, out hi);
+            Check(c != null && Sum(c) == 2, "infinity and NaN skipped");
+            c = Draw.Bins(new List<float> { -3.4e38f, 3.4e38f, 0 }, 10, out lo, out hi);
+            Check(c != null && Sum(c) == 3, "huge range");
+            c = Draw.Bins(new List<float> { 1e30f, 1e30f }, 10, out lo, out hi);
+            Check(c != null && Sum(c) == 2, "huge equal values");
+            c = Draw.Bins(new List<float> { 0, 1, 2 }, 0, out lo, out hi);
+            Check(c != null && c.Length == 1 && Sum(c) == 3, "zero bins asked");
+            // the drawing itself, on a bitmap, with each of those sensors
+            var hub = new Hub(new Config());
+            float[][] series = { new float[] { 7 }, new float[] { float.NaN }, new float[] { 1, float.PositiveInfinity }, new float[] { 3.4e38f, -3.4e38f }, new float[] { 0, 0, 0 } };
+            for (int k = 0; k < series.Length; k++)
+                foreach (var v in series[k]) hub.Apply(new List<Reading> { new Reading { Id = "h" + k, Name = "h", HardwareId = "x", HardwareName = "x", Type = SensorType.Power, Value = v, Source = "lhm" } }, hub.Rounds);
+            bool ok = true;
+            using (var bmp = new Bitmap(400, 200))
+            using (var g = Graphics.FromImage(bmp))
+                for (int k = 0; k < series.Length; k++)
+                    try { Draw.Histogram(g, new RectangleF(0, 0, 400, 200), hub, hub.Get("h" + k), 3600, Color.White); Draw.Chart(g, new RectangleF(0, 0, 400, 200), hub, new List<Series> { new Series(hub.Get("h" + k), Color.White, 0, "h") }, 3600, null, true); }
+                    catch (Exception ex) { ok = false; Console.WriteLine("         " + ex); }
+            Check(ok, "histogram and chart draw every odd case");
+        }
+
+        static int Sum(int[] a) { int s = 0; foreach (var x in a) s += x; return s; }
 
         static void HistoryTests()
         {

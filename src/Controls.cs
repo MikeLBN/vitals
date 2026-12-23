@@ -15,6 +15,26 @@ namespace Vitals
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
         }
+
+        /// <summary>Draws the control. A drawing error never takes the app down: it's logged and the control shows a short note.</summary>
+        protected virtual void Render(PaintEventArgs e) { }
+
+        protected sealed override void OnPaint(PaintEventArgs e)
+        {
+            try { Render(e); }
+            catch (Exception ex)
+            {
+                App.LogQuiet(ex);
+                try
+                {
+                    var g = e.Graphics;
+                    g.ResetTransform(); g.ResetClip();
+                    g.Clear(Theme.Bg);
+                    Draw.TextFit(g, "Couldn't draw this part (" + ex.GetType().Name + "). Details are in " + App.ErrorLog, Theme.Font(12), Theme.Warn, Theme.F(12), Theme.F(12), Width - Theme.F(24), 0);
+                }
+                catch { }
+            }
+        }
     }
 
     sealed class DarkButton : Canvas
@@ -33,7 +53,7 @@ namespace Vitals
         protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
         protected override void OnTextChanged(EventArgs e) { Width = Theme.S(28) + TextRenderer.MeasureText(Text, Theme.Bold(13)).Width; Invalidate(); base.OnTextChanged(e); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Render(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
@@ -60,7 +80,7 @@ namespace Vitals
         protected override void OnClick(EventArgs e) { on = !on; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); base.OnClick(e); }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Render(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
@@ -119,7 +139,7 @@ namespace Vitals
             if (h >= 0 && h != sel) { sel = h; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
             base.OnMouseDown(e);
         }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void Render(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);

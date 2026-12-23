@@ -140,7 +140,7 @@ namespace Vitals
                 "It only reads sensors: it never changes fan speeds, clocks or any other hardware setting.\n" +
                 "Data: Libre Hardware Monitor's Remote Web Server (data.json), Windows performance counters (PDH), Windows memory, drive, uptime and battery information. " +
                 "Libre Hardware Monitor is a separate program by its own authors (MPL 2.0 license); Vitals doesn't include any of its code.\n" +
-                "Settings file: " + Config.FilePath);
+                "Settings file: " + Config.FilePath + (Config.Portable ? " (next to Vitals.exe, so the folder can be moved or copied to a USB drive)." : ". Vitals' own folder can't be written to (for example Program Files), so settings are kept in your user folder instead. Move Vitals.exe to a folder you can write to, and they'll be kept next to it."));
             y += Theme.S(30);
             var spacer = new Label { Location = new Point(0, y), Size = new Size(1, 1) };
             Controls.Add(spacer);

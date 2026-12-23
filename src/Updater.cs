@@ -92,7 +92,7 @@ namespace Vitals
         public static void Install(UpdateInfo u, string token, Action<string> status)
         {
             if (string.IsNullOrEmpty(u.AssetUrl)) throw new Exception("The release has no zip.");
-            string dir = Path.Combine(Path.GetTempPath(), "Vitals-update-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string dir = Path.Combine(Config.Dir, "Vitals-update-" + Guid.NewGuid().ToString("N").Substring(0, 8));   // portable: nothing outside the app's folder
             Directory.CreateDirectory(dir);
             try
             {
