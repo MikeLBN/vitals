@@ -1,0 +1,171 @@
+// Vitals - sensors, readings and how their values are shown.
+using System;
+using System.Globalization;
+
+namespace Vitals
+{
+    public enum SensorType
+    {
+        Load, Temperature, Clock, Power, Voltage, Current, Fan, Flow, Control, Level, Factor,
+        Data, SmallData, Throughput, Bytes, TimeSpan, Energy, Frequency, Noise, Humidity, Conductivity, Timing, Count, Other
+    }
+
+    public enum HardwareKind { Cpu, Gpu, Memory, Motherboard, SuperIO, Storage, Network, Battery, Psu, Cooler, EmbeddedController, Windows, Other }
+
+    /// <summary>One value read from a source in one round.</summary>
+    public sealed class Reading
+    {
+        public string Id, Name, HardwareId, HardwareName, Group;
+        public HardwareKind Kind;
+        public SensorType Type;
+        public float Value;
+        public string Source;    // "lhm" or "win"
+    }
+
+    /// <summary>A sensor with its history. History slots line up with the hub's timeline.</summary>
+    public sealed class Sensor
+    {
+        public string Id, Name, HardwareId, HardwareName, Group, Source;
+        public HardwareKind Kind;
+        public SensorType Type;
+        public float Value = float.NaN, Min = float.NaN, Max = float.NaN;
+        public double Sum; public int Samples;
+        public float[] Hist;
+        public int Order;
+        public bool Live;        // seen in the latest round
+
+        public float Avg { get { return Samples > 0 ? (float)(Sum / Samples) : float.NaN; } }
+
+        public void ResetMinMax() { Min = Max = Value; Sum = 0; Samples = 0; }
+    }
+
+    public static class Units
+    {
+        public static readonly CultureInfo US = CultureInfo.GetCultureInfo("en-US");
+        public static bool Fahrenheit;
+
+        public static string Unit(SensorType t)
+        {
+            switch (t)
+            {
+                case SensorType.Load: case SensorType.Control: case SensorType.Level: case SensorType.Humidity: return "%";
+                case SensorType.Temperature: return Fahrenheit ? "°F" : "°C";
+                case SensorType.Clock: return "MHz";
+                case SensorType.Power: return "W";
+                case SensorType.Voltage: return "V";
+                case SensorType.Current: return "A";
+                case SensorType.Fan: return "RPM";
+                case SensorType.Flow: return "L/h";
+                case SensorType.Data: return "GB";
+                case SensorType.SmallData: return "MB";
+                case SensorType.Throughput: return "B/s";
+                case SensorType.Bytes: return "B";
+                case SensorType.Energy: return "mWh";
+                case SensorType.Frequency: return "Hz";
+                case SensorType.Noise: return "dBA";
+                case SensorType.Conductivity: return "µS/cm";
+                case SensorType.Timing: return "ns";
+                default: return "";
+            }
+        }
+
+        /// <summary>Value as shown (temperature converted when °F is chosen).</summary>
+        public static float Display(SensorType t, float v)
+        {
+            if (t == SensorType.Temperature && Fahrenheit && !float.IsNaN(v)) return v * 9f / 5f + 32f;
+            return v;
+        }
+
+        public static string Format(SensorType t, float v)
+        {
+            string n, u;
+            Split(t, v, out n, out u);
+            return u.Length == 0 ? n : n + " " + u;
+        }
+
+        /// <summary>Number and unit separately (gauges draw them in two sizes).</summary>
+        public static void Split(SensorType t, float raw, out string number, out string unit)
+        {
+            unit = Unit(t);
+            if (float.IsNaN(raw) || float.IsInfinity(raw)) { number = "–"; return; }
+            float v = Display(t, raw);
+            switch (t)
+            {
+                case SensorType.Load: case SensorType.Control: case SensorType.Level: case SensorType.Humidity:
+                    number = v.ToString(v < 10 ? "0.0" : "0", US); break;
+                case SensorType.Temperature: number = v.ToString("0", US); break;
+                case SensorType.Clock:
+                    if (v >= 1000) { number = (v / 1000f).ToString("0.00", US); unit = "GHz"; }
+                    else number = v.ToString("0", US);
+                    break;
+                case SensorType.Power: number = v.ToString(v < 10 ? "0.0" : "0.#", US); break;
+                case SensorType.Voltage: number = v.ToString("0.000", US); break;
+                case SensorType.Current: number = v.ToString("0.00", US); break;
+                case SensorType.Fan: number = v.ToString("#,0", US); break;
+                case SensorType.Flow: number = v.ToString("0.0", US); break;
+                case SensorType.Data: Bytes((double)v * 1024 * 1024 * 1024, out number, out unit); break;
+                case SensorType.SmallData: Bytes((double)v * 1024 * 1024, out number, out unit); break;
+                case SensorType.Bytes: Bytes(v, out number, out unit); break;
+                case SensorType.Throughput: Bytes(v, out number, out unit); unit += "/s"; break;
+                case SensorType.TimeSpan: number = Duration(v); unit = ""; break;
+                case SensorType.Energy: number = v.ToString("#,0", US); break;
+                case SensorType.Count: number = v.ToString("#,0", US); break;
+                case SensorType.Factor: number = v.ToString("0.000", US); break;
+                default: number = v.ToString(Math.Abs(v) < 100 ? "0.##" : "#,0", US); break;
+            }
+        }
+
+        public static void Bytes(double b, out string number, out string unit)
+        {
+            string[] u = { "B", "KB", "MB", "GB", "TB", "PB" };
+            int i = 0;
+            double a = Math.Abs(b);
+            while (a >= 1000 && i < u.Length - 1) { a /= 1024; b /= 1024; i++; }
+            number = i == 0 ? b.ToString("0", US) : b.ToString(Math.Abs(b) < 10 ? "0.0" : "0", US);
+            unit = u[i];
+        }
+
+        public static string Duration(double seconds)
+        {
+            if (double.IsNaN(seconds)) return "–";
+            var t = System.TimeSpan.FromSeconds(Math.Max(0, seconds));
+            if (t.TotalDays >= 1) return ((int)t.TotalDays).ToString(US) + "d " + t.Hours + "h " + t.Minutes + "m";
+            if (t.TotalHours >= 1) return t.Hours + "h " + t.Minutes + "m";
+            if (t.TotalMinutes >= 1) return t.Minutes + "m " + t.Seconds + "s";
+            return t.Seconds + "s";
+        }
+
+        /// <summary>Parses a number written as text by Libre Hardware Monitor ("45.3 °C", "45,3 °C", "1234,5 B/s").
+        /// LHM writes these with its own computer's language settings and without thousands separators, so a single
+        /// '.' or ',' is the decimal mark. Several of the same mark are thousands separators.</summary>
+        public static float ParseLoose(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return float.NaN;
+            int i = 0;
+            while (i < s.Length && !(char.IsDigit(s[i]) || ((s[i] == '-' || s[i] == '.' || s[i] == ',') && i + 1 < s.Length && char.IsDigit(s[i + 1])))) i++;
+            int st = i;
+            while (i < s.Length && (char.IsDigit(s[i]) || s[i] == '-' || s[i] == '.' || s[i] == ',' || s[i] == 'E' || s[i] == 'e' || s[i] == '+' ||
+                                    ((s[i] == '\u00A0' || s[i] == '\u202F') && i + 1 < s.Length && char.IsDigit(s[i + 1])))) i++;
+            string n = s.Substring(st, i - st).Replace("\u00A0", "").Replace("\u202F", "");
+            if (n.Length == 0) return float.NaN;
+            int dots = 0, commas = 0;
+            foreach (char c in n) { if (c == '.') dots++; else if (c == ',') commas++; }
+            if (dots > 0 && commas > 0)
+            {
+                if (n.LastIndexOf('.') > n.LastIndexOf(',')) n = n.Replace(",", ""); else n = n.Replace(".", "").Replace(',', '.');
+            }
+            else if (commas > 1) n = n.Replace(",", "");
+            else if (dots > 1) n = n.Replace(".", "");
+            else if (commas == 1) n = n.Replace(',', '.');
+            float r;
+            return float.TryParse(n, NumberStyles.Float, CultureInfo.InvariantCulture, out r) ? r : float.NaN;
+        }
+
+        public static SensorType ParseType(string s)
+        {
+            SensorType t;
+            if (!string.IsNullOrEmpty(s) && Enum.TryParse(s, true, out t)) return t;
+            return SensorType.Other;
+        }
+    }
+}

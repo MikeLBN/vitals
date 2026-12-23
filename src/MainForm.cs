@@ -1,0 +1,162 @@
+// Vitals - the main window.
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Vitals
+{
+    sealed class MainForm : Form
+    {
+        readonly Hub hub;
+        readonly Header header;
+        readonly Dashboard dash;
+        readonly SensorsView sensors;
+        readonly SettingsView settings;
+        readonly Timer saveTimer = new Timer { Interval = 800 };
+        readonly Timer updateTimer = new Timer { Interval = 12 * 3600 * 1000 };
+        UpdateInfo update;
+        bool lastConnected;
+
+        public MainForm(Hub h)
+        {
+            hub = h;
+            var cfg = hub.Cfg;
+            Text = "Vitals";
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            Font = Theme.Font(13);
+            AutoScaleMode = AutoScaleMode.None;
+            MinimumSize = new Size(Theme.S(560), Theme.S(420));
+            StartPosition = FormStartPosition.Manual;
+            TopMost = cfg.alwaysOnTop;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            var work = Screen.PrimaryScreen.WorkingArea;
+            var size = new Size(Math.Min(work.Width - 40, Theme.S(1360)), Math.Min(work.Height - 40, Theme.S(900)));
+            var b = new Rectangle(work.X + (work.Width - size.Width) / 2, work.Y + (work.Height - size.Height) / 2, size.Width, size.Height);
+            if (cfg.winW > 200 && cfg.winH > 200 && cfg.winX != int.MinValue)
+            {
+                var saved = new Rectangle(cfg.winX, cfg.winY, cfg.winW, cfg.winH);
+                foreach (var s in Screen.AllScreens)
+                    if (s.WorkingArea.IntersectsWith(new Rectangle(saved.X + 40, saved.Y, Math.Max(1, saved.Width - 80), 40))) { b = saved; break; }
+            }
+            Bounds = b;
+            if (cfg.winMax) WindowState = FormWindowState.Maximized;
+
+            header = new Header(hub);
+            header.RangeSeconds = cfg.chartSeconds;
+            header.MaxRange = () => Math.Max(60, cfg.historyMinutes * 60);
+            dash = new Dashboard(hub) { Dock = DockStyle.Fill, RangeSeconds = cfg.chartSeconds };
+            sensors = new SensorsView(hub) { Dock = DockStyle.Fill, RangeSeconds = cfg.chartSeconds, Visible = false };
+            settings = new SettingsView(hub) { Dock = DockStyle.Fill, Visible = false };
+            Controls.Add(dash);
+            Controls.Add(sensors);
+            Controls.Add(settings);
+            Controls.Add(header);
+
+            header.PageChanged += delegate { ShowPage(header.Page); };
+            header.RangeChanged += delegate
+            {
+                cfg.chartSeconds = header.RangeSeconds;
+                dash.RangeSeconds = sensors.RangeSeconds = header.RangeSeconds;
+                dash.Invalidate(); sensors.Invalidate();
+                SaveSoon();
+            };
+            header.StatusClicked += delegate { header.SetPage(2); };
+            header.UpdateClicked += delegate { InstallUpdate(); };
+            dash.SensorClicked += s => { header.SetPage(1); sensors.Select(s); };
+            dash.SetupClicked += delegate { header.SetPage(2); };
+            sensors.PinsChanged += delegate { dash.Relayout(); SaveSoon(); };
+            settings.Changed += delegate { SaveSoon(); };
+            settings.DisplayChanged += delegate
+            {
+                if (header.RangeSeconds > cfg.historyMinutes * 60) { header.RangeSeconds = cfg.historyMinutes * 60; cfg.chartSeconds = header.RangeSeconds; dash.RangeSeconds = sensors.RangeSeconds = header.RangeSeconds; }
+                header.Invalidate(); dash.Relayout(); sensors.Invalidate();
+            };
+            settings.UpdateFound += u => { update = u; header.UpdateTag = u.Tag; header.Invalidate(); };
+            saveTimer.Tick += delegate { saveTimer.Stop(); SaveNow(); };
+            updateTimer.Tick += delegate { if (cfg.autoUpdateCheck) settings.CheckForUpdates(false); };
+
+            hub.Updated += OnUpdated;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Native.DarkTitleBar(Handle, 0x14100E);   // BGR of Theme.Bg
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (hub.Cfg.autoUpdateCheck)
+            {
+                var once = new Timer { Interval = 8000 };
+                once.Tick += delegate { once.Stop(); once.Dispose(); settings.CheckForUpdates(false); };
+                once.Start();
+                updateTimer.Start();
+            }
+        }
+
+        void ShowPage(int p)
+        {
+            dash.Visible = p == 0;
+            sensors.Visible = p == 1;
+            settings.Visible = p == 2;
+            var c = p == 0 ? (Control)dash : p == 1 ? (Control)sensors : settings;
+            c.Focus();
+        }
+
+        void OnUpdated(object sender, EventArgs e)
+        {
+            if (hub.Lhm.Connected != lastConnected) { lastConnected = hub.Lhm.Connected; header.Invalidate(); dash.Relayout(); }
+            if (WindowState == FormWindowState.Minimized) return;     // nothing to draw: keep collecting history only
+            if (dash.Visible) dash.Invalidate();
+            else if (sensors.Visible) sensors.Invalidate();
+        }
+
+        void InstallUpdate()
+        {
+            if (update == null) return;
+            if (MessageBox.Show(this, update.Tag + " is available (you have " + Updater.CurrentText + ").\r\n\r\nDownload it and restart Vitals now?", "Vitals update",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string tok = Config.Unprotect(hub.Cfg.updateToken);
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                Updater.Install(update, tok, t => { header.UpdateTag = t; header.Refresh(); });
+                SaveNow();
+                Close();
+            }
+            catch (Exception ex)
+            {
+                Cursor = Cursors.Default;
+                header.UpdateTag = update.Tag; header.Invalidate();
+                MessageBox.Show(this, "The update didn't work:\r\n\r\n" + ex.Message + "\r\n\r\nYou can also download it from " + Updater.ReleasesUrl, "Vitals update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
+
+        void SaveNow()
+        {
+            var cfg = hub.Cfg;
+            var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (r.Width > 200 && r.Height > 200) { cfg.winX = r.X; cfg.winY = r.Y; cfg.winW = r.Width; cfg.winH = r.Height; }
+            cfg.winMax = WindowState == FormWindowState.Maximized;
+            cfg.Save(Config.FilePath);
+        }
+
+        protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); SaveSoon(); }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            SaveNow();
+            hub.Updated -= OnUpdated;
+            base.OnFormClosing(e);
+        }
+
+        // for the tests' pictures
+        public void ShowPageForPreview(int p, Sensor select) { header.SetPage(p); ShowPage(p); if (select != null) sensors.Select(select); }
+    }
+}

@@ -1,0 +1,154 @@
+// Vitals - the bar at the top: app name, pages, time range and where the data comes from.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Vitals
+{
+    sealed class Header : Canvas
+    {
+        public static readonly string[] Pages = { "Dashboard", "Sensors", "Settings" };
+        public static readonly int[] Ranges = { 60, 300, 900, 3600 };
+        static readonly string[] RangeNames = { "1 min", "5 min", "15 min", "1 h" };
+
+        public int Page;
+        public int RangeSeconds = 300;
+        public string UpdateTag;            // set when a newer release is out
+        public Func<int> MaxRange;          // the longest range the kept history covers
+        readonly Hub hub;
+
+        public event EventHandler PageChanged, RangeChanged, StatusClicked, UpdateClicked;
+
+        readonly List<KeyValuePair<RectangleF, Action>> hits = new List<KeyValuePair<RectangleF, Action>>();
+        int hover = -1;
+
+        public Header(Hub h)
+        {
+            hub = h;
+            Height = Theme.S(56);
+            Dock = DockStyle.Top;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int h = -1;
+            for (int i = 0; i < hits.Count; i++) if (hits[i].Key.Contains(e.Location)) { h = i; break; }
+            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            if (h != hover) { hover = h; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+                for (int i = 0; i < hits.Count; i++) if (hits[i].Key.Contains(e.Location)) { hits[i].Value(); break; }
+            base.OnMouseDown(e);
+        }
+
+        public void SetPage(int p) { if (p != Page) { Page = p; Invalidate(); if (PageChanged != null) PageChanged(this, EventArgs.Empty); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            Draw.Setup(g);
+            hits.Clear();
+            float cy = Height / 2f;
+            float x = Theme.F(18);
+
+            // name
+            var ir = new RectangleF(x, cy - Theme.F(11), Theme.F(22), Theme.F(22));
+            Draw.FillRound(g, ir, Theme.F(6), Theme.A(Theme.Accent, 40));
+            Draw.Icon(g, "pulse", new RectangleF(ir.X + Theme.F(3), ir.Y + Theme.F(3), ir.Width - Theme.F(6), ir.Height - Theme.F(6)), Theme.Accent);
+            x += Theme.F(30);
+            var nf = Theme.Bold(16);
+            x += Draw.Text(g, "Vitals", nf, Theme.Text, x, cy - Draw.Measure(g, "Vitals", nf).Height / 2, 0) + Theme.F(26);
+
+            // pages
+            var tf = Theme.Font(13.5f);
+            var tb = Theme.Bold(13.5f);
+            for (int i = 0; i < Pages.Length; i++)
+            {
+                int idx = i;
+                var f = i == Page ? tb : tf;
+                var sz = Draw.Measure(g, Pages[i], f);
+                var r = new RectangleF(x, cy - Theme.F(15), sz.Width + Theme.F(24), Theme.F(30));
+                bool hv = hover == hits.Count;
+                if (i == Page) Draw.FillRound(g, r, Theme.F(8), Theme.Panel2);
+                else if (hv) Draw.FillRound(g, r, Theme.F(8), Theme.Panel);
+                Draw.Text(g, Pages[i], f, i == Page ? Theme.Text : (hv ? Theme.Text : Theme.Text2), r.X + r.Width / 2, cy - sz.Height / 2, 1);
+                hits.Add(new KeyValuePair<RectangleF, Action>(r, () => SetPage(idx)));
+                x = r.Right + Theme.F(4);
+            }
+            float leftEnd = x + Theme.F(16);
+
+            // right side, from the right edge
+            float rx = Width - Theme.F(18);
+            var sf = Theme.Font(12.5f);
+
+            // source status
+            bool on = hub.Cfg.lhmEnabled && hub.Lhm.Connected;
+            string st = !hub.Cfg.lhmEnabled ? "Libre Hardware Monitor off" : on ? "Libre Hardware Monitor" : "Libre Hardware Monitor not found";
+            var ssz = Draw.Measure(g, st, sf);
+            var sr = new RectangleF(rx - ssz.Width - Theme.F(34), cy - Theme.F(14), ssz.Width + Theme.F(34), Theme.F(28));
+            if (sr.X > leftEnd)
+            {
+                bool hv = hover == hits.Count;
+                Draw.FillRound(g, sr, sr.Height / 2, hv ? Theme.Hover : Theme.Panel);
+                Draw.Dot(g, sr.X + Theme.F(15), cy, Theme.F(4), !hub.Cfg.lhmEnabled ? Theme.Text3 : on ? Theme.Good : Theme.Bad);
+                Draw.Text(g, st, sf, on ? Theme.Text2 : Theme.Text, sr.X + Theme.F(26), cy - ssz.Height / 2, 0);
+                hits.Add(new KeyValuePair<RectangleF, Action>(sr, () => { if (StatusClicked != null) StatusClicked(this, EventArgs.Empty); }));
+                rx = sr.X - Theme.F(10);
+            }
+
+            // update available
+            if (!string.IsNullOrEmpty(UpdateTag))
+            {
+                string u = "Update to " + UpdateTag;
+                var usz = Draw.Measure(g, u, Theme.Bold(12.5f));
+                var ur = new RectangleF(rx - usz.Width - Theme.F(24), cy - Theme.F(14), usz.Width + Theme.F(24), Theme.F(28));
+                if (ur.X > leftEnd)
+                {
+                    bool hv = hover == hits.Count;
+                    Draw.FillRound(g, ur, ur.Height / 2, hv ? Theme.Mix(Theme.Accent, Color.White, 0.12f) : Theme.Accent);
+                    Draw.Text(g, u, Theme.Bold(12.5f), Color.White, ur.X + ur.Width / 2, cy - usz.Height / 2, 1);
+                    hits.Add(new KeyValuePair<RectangleF, Action>(ur, () => { if (UpdateClicked != null) UpdateClicked(this, EventArgs.Empty); }));
+                    rx = ur.X - Theme.F(10);
+                }
+            }
+
+            // time range (dashboard and sensors)
+            if (Page != 2)
+            {
+                float w = 0;
+                var ws = new float[Ranges.Length];
+                for (int i = 0; i < Ranges.Length; i++) { ws[i] = Draw.Measure(g, RangeNames[i], sf).Width + Theme.F(18); w += ws[i]; }
+                var box = new RectangleF(rx - w - Theme.F(6), cy - Theme.F(14), w + Theme.F(6), Theme.F(28));
+                if (box.X > leftEnd)
+                {
+                    Draw.FillRound(g, box, Theme.F(8), Theme.Panel);
+                    float bx = box.X + Theme.F(3);
+                    int max = MaxRange != null ? MaxRange() : int.MaxValue;
+                    for (int i = 0; i < Ranges.Length; i++)
+                    {
+                        int sec = Ranges[i];
+                        var cr = new RectangleF(bx, box.Y + Theme.F(3), ws[i], box.Height - Theme.F(6));
+                        bool sel = sec == RangeSeconds, hv = hover == hits.Count, allowed = sec <= max;
+                        if (sel) Draw.FillRound(g, cr, Theme.F(6), Theme.Hover);
+                        else if (hv && allowed) Draw.FillRound(g, cr, Theme.F(6), Theme.A(Theme.Hover, 120));
+                        var f = sel ? Theme.Bold(12.5f) : sf;
+                        Draw.Text(g, RangeNames[i], f, sel ? Theme.Text : allowed ? Theme.Text2 : Theme.Text3, cr.X + cr.Width / 2, cy - Draw.Measure(g, RangeNames[i], f).Height / 2, 1);
+                        if (allowed) hits.Add(new KeyValuePair<RectangleF, Action>(cr, () => { RangeSeconds = sec; Invalidate(); if (RangeChanged != null) RangeChanged(this, EventArgs.Empty); }));
+                        else hits.Add(new KeyValuePair<RectangleF, Action>(RectangleF.Empty, () => { }));
+                        bx += ws[i];
+                    }
+                }
+            }
+
+            using (var pen = new Pen(Theme.Border)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+        }
+    }
+}

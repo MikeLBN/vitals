@@ -1,0 +1,267 @@
+// Vitals - settings: where Libre Hardware Monitor is, refresh rate, history, units, updates, about.
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Vitals
+{
+    sealed class SettingsView : Panel
+    {
+        readonly Hub hub;
+        public event EventHandler Changed;          // something to save
+        public event EventHandler DisplayChanged;   // units / history changed: redraw
+        public event Action<UpdateInfo> UpdateFound;
+
+        readonly Label lhmStatus, updStatus;
+        readonly Field url, user, pass, token;
+        int y;
+        const int ColW = 720;
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
+
+        public SettingsView(Hub h)
+        {
+            hub = h;
+            var cfg = hub.Cfg;
+            AutoScroll = true;
+            BackColor = Theme.Bg;
+            DoubleBuffered = true;
+            HandleCreated += delegate { try { SetWindowTheme(Handle, "DarkMode_Explorer", null); } catch { } };
+            y = Theme.S(22);
+
+            // ---- Libre Hardware Monitor ----
+            Section("Libre Hardware Monitor");
+            var lhmOn = new Toggle { Checked = cfg.lhmEnabled };
+            Row("Read Libre Hardware Monitor", "Temperatures, fans, power, voltages and clocks come from it. Without it, Vitals shows what Windows itself provides.", lhmOn);
+            lhmOn.Changed += delegate { cfg.lhmEnabled = lhmOn.Checked; hub.PollNow(); Save(); };
+
+            url = new Field("http://localhost:8085", false) { Width = Theme.S(320) };
+            url.Text = cfg.lhmUrl;
+            var test = new DarkButton("Test connection");
+            Label("Address", true);
+            Label("Libre Hardware Monitor's Remote Web Server. Port 8085 unless you changed it there.", false);
+            Place(url, 0);
+            Place(test, url.Width + Theme.S(10), true);
+            lhmStatus = Label("", false);
+            lhmStatus.ForeColor = Theme.Text2;
+            y += Theme.S(6);
+
+            user = new Field("User name", false) { Width = Theme.S(220) };
+            pass = new Field("Password", true) { Width = Theme.S(220) };
+            user.Text = cfg.lhmUser;
+            pass.Text = Config.Unprotect(cfg.lhmPassword);
+            Label("Sign-in", true);
+            Label("Only needed if Authentication is ticked in Libre Hardware Monitor (Options › Remote Web Server › Authentication). Leave empty otherwise.", false);
+            Place(user, 0);
+            Place(pass, user.Width + Theme.S(10), true);
+            y += Theme.S(8);
+
+            EventHandler apply = delegate
+            {
+                cfg.lhmUrl = url.Text.Trim().Length == 0 ? "http://localhost:8085" : url.Text.Trim();
+                cfg.lhmUser = user.Text.Trim();
+                cfg.lhmPassword = Config.Protect(pass.Text);
+                hub.ApplyLhmSettings();
+                Save();
+            };
+            url.Box.Leave += apply; user.Box.Leave += apply; pass.Box.Leave += apply;
+            test.Click += delegate { apply(null, EventArgs.Empty); lhmStatus.Text = "Checking…"; lhmStatus.ForeColor = Theme.Text2; };
+
+            Steps("How to set up Libre Hardware Monitor (once)",
+                "1.  Download Libre Hardware Monitor from its GitHub page (github.com/LibreHardwareMonitor/LibreHardwareMonitor › Releases), unzip it and start LibreHardwareMonitor.exe. Click Yes when Windows asks for administrator rights. If it asks to install PawnIO, click OK: it needs that driver for temperatures and fans.\n" +
+                "2.  In Libre Hardware Monitor's menu bar, click Options › Remote Web Server › Run, so Run has a check mark.\n" +
+                "3.  To see the port, click Options › Remote Web Server › Interface / Port. 8085 is the default; if you use another port, type the same address above, such as http://localhost:9000.\n" +
+                "4.  If Windows Firewall asks about Libre Hardware Monitor, Vitals only needs it on this PC, so you can click Cancel.\n" +
+                "5.  To have it always running: tick Options › Run On Windows Startup, Options › Start Minimized and Options › Minimize To Tray.");
+
+            // ---- display ----
+            Section("Display");
+            int[] intervals = { 500, 1000, 2000, 5000 };
+            var refresh = new Segmented("0.5 s", "1 s", "2 s", "5 s");
+            refresh.Selected = Math.Max(0, Array.IndexOf(intervals, cfg.intervalMs));
+            if (Array.IndexOf(intervals, cfg.intervalMs) < 0) refresh.Selected = 1;
+            Row("Refresh every", "How often Vitals reads the sensors. Slower uses even less of your PC.", refresh);
+            refresh.Changed += delegate { cfg.intervalMs = intervals[refresh.Selected]; hub.Resize(); hub.PollNow(); Save(); Display(); };
+
+            int[] hist = { 15, 60, 180 };
+            var keep = new Segmented("15 min", "1 h", "3 h");
+            keep.Selected = Math.Max(0, Array.IndexOf(hist, cfg.historyMinutes));
+            if (Array.IndexOf(hist, cfg.historyMinutes) < 0) keep.Selected = 1;
+            Row("Keep history", "How far back the charts can go. Kept in memory only, never written to disk.", keep);
+            keep.Changed += delegate { cfg.historyMinutes = hist[keep.Selected]; hub.Resize(); Save(); Display(); };
+
+            var temp = new Segmented("°C", "°F");
+            temp.Selected = cfg.fahrenheit ? 1 : 0;
+            Row("Temperature", null, temp);
+            temp.Changed += delegate { cfg.fahrenheit = temp.Selected == 1; Units.Fahrenheit = cfg.fahrenheit; Save(); Display(); };
+
+            var top = new Toggle { Checked = cfg.alwaysOnTop };
+            Row("Always on top", "Keep the Vitals window above other windows.", top);
+            top.Changed += delegate { cfg.alwaysOnTop = top.Checked; var f = FindForm(); if (f != null) f.TopMost = top.Checked; Save(); };
+
+            // ---- updates ----
+            Section("Updates");
+            Label("Version", true);
+            Label(Updater.CurrentText + (BuildInfo.Commit.Length >= 7 ? "  (" + BuildInfo.Commit.Substring(0, 7) + ")" : ""), false);
+            var check = new DarkButton("Check for updates");
+            var page = new DarkButton("Open releases page");
+            Place(check, 0);
+            Place(page, check.Width + Theme.S(10), true);
+            updStatus = Label("", false);
+            y += Theme.S(4);
+            page.Click += delegate { Updater.OpenInBrowser(Updater.ReleasesUrl); };
+            check.Click += delegate { CheckForUpdates(true); };
+
+            var auto = new Toggle { Checked = cfg.autoUpdateCheck };
+            Row("Check automatically", "When Vitals starts and every 12 hours. A button appears in the top bar when there's a new version; nothing installs without your click.", auto);
+            auto.Changed += delegate { cfg.autoUpdateCheck = auto.Checked; Save(); };
+
+            token = new Field("github_pat_…", true) { Width = Theme.S(420) };
+            token.Text = Config.Unprotect(cfg.updateToken);
+            Label("GitHub token", true);
+            Label("The Vitals repository is private, so checking for updates needs a read-only token. It's stored encrypted for your Windows account.", false);
+            Place(token, 0);
+            y += token.Height + Theme.S(8);
+            token.Box.Leave += delegate { cfg.updateToken = Config.Protect(token.Text.Trim()); Save(); };
+            Steps("How to make the token (once)",
+                "1.  In Firefox, sign in to github.com, click your profile picture (top right) › Settings.\n" +
+                "2.  In the left list, at the very bottom, click Developer settings › Personal access tokens › Fine-grained tokens › Generate new token.\n" +
+                "3.  Token name: Vitals updates. Expiration: pick how long it should last (for example 1 year).\n" +
+                "4.  Repository access: Only select repositories › choose " + BuildInfo.Repo + ".\n" +
+                "5.  Permissions › Repository permissions › Contents: Read-only (Metadata: Read-only is added by itself).\n" +
+                "6.  Click Generate token, copy it, paste it in the box above and click anywhere else.");
+
+            // ---- about ----
+            Section("About");
+            Steps(null,
+                "Vitals was made by Claude (Anthropic's AI), directed by MikeLBN. It's provided as-is, without guarantees of any kind and without liability for any damage or loss. " +
+                "It only reads sensors: it never changes fan speeds, clocks or any other hardware setting.\n" +
+                "Data: Libre Hardware Monitor's Remote Web Server (data.json), Windows performance counters (PDH), Windows memory, drive, uptime and battery information. " +
+                "Libre Hardware Monitor is a separate program by its own authors (MPL 2.0 license); Vitals doesn't include any of its code.\n" +
+                "Settings file: " + Config.FilePath);
+            y += Theme.S(30);
+            var spacer = new Label { Location = new Point(0, y), Size = new Size(1, 1) };
+            Controls.Add(spacer);
+
+            hub.Updated += delegate { RefreshStatus(); };
+            RefreshStatus();
+        }
+
+        void Save() { if (Changed != null) Changed(this, EventArgs.Empty); }
+        void Display() { if (DisplayChanged != null) DisplayChanged(this, EventArgs.Empty); }
+
+        void RefreshStatus()
+        {
+            if (lhmStatus == null || !Visible) return;
+            string t; Color c;
+            if (!hub.Cfg.lhmEnabled) { t = "Off. Vitals is showing Windows data only."; c = Theme.Text3; }
+            else if (hub.Lhm.Connected) { t = "Connected · " + hub.Lhm.SensorCount + " sensors from Libre Hardware Monitor"; c = Theme.Good; }
+            else { t = hub.Lhm.Error ?? "Not connected"; c = Theme.Warn; }
+            if (lhmStatus.Text != t) lhmStatus.Text = t;
+            lhmStatus.ForeColor = c;
+        }
+
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); RefreshStatus(); }
+
+        public void CheckForUpdates(bool show)
+        {
+            string tok = Config.Unprotect(hub.Cfg.updateToken);
+            if (tok.Length == 0)
+            {
+                if (show) { updStatus.Text = "No GitHub token yet, so I opened the releases page in your browser instead."; updStatus.ForeColor = Theme.Text2; Updater.OpenInBrowser(Updater.ReleasesUrl); }
+                return;
+            }
+            if (show) { updStatus.Text = "Checking…"; updStatus.ForeColor = Theme.Text2; }
+            var t = new Thread(() =>
+            {
+                UpdateInfo u = null; string err = null;
+                try { u = Updater.Check(tok); } catch (Exception ex) { err = ex.Message; }
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (err != null) { if (show) { updStatus.Text = err; updStatus.ForeColor = Theme.Warn; } return; }
+                        if (u.IsNewer)
+                        {
+                            updStatus.Text = u.Tag + " is out (you have " + Updater.CurrentText + "). Use the Update button in the top bar.";
+                            updStatus.ForeColor = Theme.Good;
+                            if (UpdateFound != null) UpdateFound(u);
+                        }
+                        else if (show) { updStatus.Text = "You have the newest version (" + Updater.CurrentText + ")."; updStatus.ForeColor = Theme.Text2; }
+                    }));
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // ---- building the page ----
+
+        int X { get { return Theme.S(32); } }
+        int Col { get { return Theme.S(ColW); } }
+
+        void Section(string title)
+        {
+            if (y > Theme.S(30)) y += Theme.S(18);
+            var l = new Label { Text = title, Font = Theme.Bold(18), ForeColor = Theme.Text, AutoSize = true, Location = new Point(X, y), BackColor = Theme.Bg };
+            Controls.Add(l);
+            y += l.PreferredHeight + Theme.S(12);
+        }
+
+        Label Label(string text, bool bold)
+        {
+            var l = new Label
+            {
+                Text = text, Font = bold ? Theme.Bold(13.5f) : Theme.Font(12.5f), ForeColor = bold ? Theme.Text : Theme.Text2,
+                AutoSize = true, MaximumSize = new Size(Col, 0), Location = new Point(X, y), BackColor = Theme.Bg, UseMnemonic = false
+            };
+            Controls.Add(l);
+            y += Math.Max(l.PreferredHeight, Theme.S(18)) + (bold ? Theme.S(2) : Theme.S(8));
+            return l;
+        }
+
+        void Row(string title, string desc, Control c)
+        {
+            Label(title, true);
+            if (!string.IsNullOrEmpty(desc)) Label(desc, false);
+            Place(c, 0);
+            y += c.Height + Theme.S(16);
+        }
+
+        /// <summary>Puts a control on the current line; newLineAfter moves down by its height.</summary>
+        void Place(Control c, int dx, bool newLineAfter = false)
+        {
+            c.Location = new Point(X + dx, y);
+            Controls.Add(c);
+            if (newLineAfter) y += c.Height + Theme.S(6);
+        }
+
+        void Steps(string title, string text)
+        {
+            var box = new Panel { BackColor = Theme.Panel, Location = new Point(X, y), Width = Col };
+            int iy = Theme.S(14);
+            if (title != null)
+            {
+                var t = new Label { Text = title, Font = Theme.Bold(13), ForeColor = Theme.Text, AutoSize = true, Location = new Point(Theme.S(16), iy), BackColor = Theme.Panel };
+                box.Controls.Add(t);
+                iy += t.PreferredHeight + Theme.S(8);
+            }
+            foreach (var para in text.Split('\n'))
+            {
+                var l = new Label
+                {
+                    Text = para, Font = Theme.Font(12.5f), ForeColor = Theme.Text2, AutoSize = true, MaximumSize = new Size(Col - Theme.S(32), 0),
+                    Location = new Point(Theme.S(16), iy), BackColor = Theme.Panel, UseMnemonic = false
+                };
+                box.Controls.Add(l);
+                iy += l.PreferredHeight + Theme.S(7);
+            }
+            box.Height = iy + Theme.S(8);
+            Controls.Add(box);
+            y += box.Height + Theme.S(16);
+        }
+    }
+}

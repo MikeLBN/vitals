@@ -1,0 +1,153 @@
+name: Build
+
+on:
+  push:
+    paths-ignore: [ '*.md', 'LICENSE' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version (VERSION = major.minor, last number = next unused one)
+        id: ver
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $base = (Get-Content VERSION -Raw).Trim()
+          $tags = gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate --jq '.[].tag_name'
+          $patch = 1
+          foreach ($t in $tags) {
+            if ($t -match ('^v' + [regex]::Escape($base) + '\.(\d+)$')) { $n = [int]$Matches[1]; if ($n -ge $patch) { $patch = $n + 1 } }
+          }
+          "version=$base.$patch" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $base.$patch"
+
+      - name: Build and test (Windows' own csc.exe, .NET Framework 4.8)
+        shell: cmd
+        env:
+          VITALS_VERSION: ${{ steps.ver.outputs.version }}
+          VITALS_COMMIT: ${{ github.sha }}
+          VITALS_REPO: ${{ github.repository }}
+        run: build.bat test
+
+      - name: Start a real Libre Hardware Monitor with its web server on
+        id: lhm
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -match '^LibreHardwareMonitor.*\.zip$' -and $_.name -notmatch 'NET' } | Select-Object -First 1
+          if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1 }
+          Write-Host "Libre Hardware Monitor $($rel.tag_name): $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile lhm.zip
+          Expand-Archive lhm.zip -DestinationPath lhm
+          $exe = Get-ChildItem lhm -Recurse -Filter LibreHardwareMonitor.exe | Select-Object -First 1
+          $cfg = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration><appSettings>
+          <add key="runWebServerMenuItem" value="true" />
+          <add key="startMinMenuItem" value="true" />
+          <add key="listenerPort" value="8085" />
+          </appSettings></configuration>
+          '@
+          Set-Content -Path ([IO.Path]::ChangeExtension($exe.FullName, '.config')) -Value $cfg -Encoding UTF8
+          # it asks whether to install its PawnIO driver; answer Cancel so it carries on without it
+          Start-Job -ScriptBlock {
+            Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
+            for ($i = 0; $i -lt 120; $i++) {
+              foreach ($t in @('LibreHardwareMonitor', 'Libre Hardware Monitor')) { $h = [W.U]::FindWindow('#32770', $t); if ($h -ne [IntPtr]::Zero) { [W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null } }
+              Start-Sleep -Milliseconds 500
+            }
+          } | Out-Null
+          Start-Process $exe.FullName
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep 2
+            try { Invoke-WebRequest http://localhost:8085/data.json -OutFile lhm-live.json -UseBasicParsing -TimeoutSec 5; $ok = $true } catch { }
+          }
+          if (-not $ok) { throw "Libre Hardware Monitor's web server didn't answer" }
+          Start-Sleep 5
+          Invoke-WebRequest http://localhost:8085/data.json -OutFile lhm-live.json -UseBasicParsing
+          "url=http://localhost:8085" >> $env:GITHUB_OUTPUT
+
+      - name: Read the real Libre Hardware Monitor through Vitals' reader
+        if: steps.lhm.outcome == 'success'
+        shell: cmd
+        run: tests\bin\Tests.exe --live-lhm http://localhost:8085
+
+      - name: Run Vitals.exe for 30 seconds and measure what it uses
+        shell: pwsh
+        run: |
+          $p = Start-Process .\Vitals.exe -PassThru
+          Start-Sleep 12
+          $p.Refresh(); $cpu0 = $p.TotalProcessorTime
+          Start-Sleep 20
+          $p.Refresh()
+          if ($p.HasExited) { throw "Vitals.exe exited by itself (code $($p.ExitCode))" }
+          $cpu = ($p.TotalProcessorTime - $cpu0).TotalSeconds / 20 * 100
+          Write-Host ("Vitals: {0:N1} MB working set, {1:N1} MB private, {2:N2}% of one CPU core while showing the dashboard" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $cpu)
+          if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw "no window" }
+          $p.CloseMainWindow() | Out-Null
+          if (-not $p.WaitForExit(10000)) { $p.Kill(); throw "Vitals.exe didn't close" }
+          Write-Host "closed cleanly"
+          $log = Join-Path $env:APPDATA 'Vitals\error.log'
+          if (Test-Path $log) { Get-Content $log; throw "error.log was written" }
+
+      - name: Pictures of each page (made-up data, plus the real one when Libre Hardware Monitor ran)
+        if: always()
+        shell: cmd
+        run: tests\bin\Tests.exe --preview previews ${{ steps.lhm.outputs.url }}
+
+      - name: Keep the pictures and the real data.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: previews
+          path: |
+            previews/
+            lhm-live.json
+          if-no-files-found: ignore
+
+      - name: Put the pictures on the 'previews' branch
+        if: always() && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          if (Test-Path lhm-live.json) { Copy-Item lhm-live.json previews\ }
+          Set-Location previews
+          git init -q -b previews
+          git -c user.name=github-actions -c user.email=actions@github.com add .
+          git -c user.name=github-actions -c user.email=actions@github.com commit -q -m "Pictures for $env:GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" previews
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item Vitals.exe, README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath Vitals.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vitals
+          path: Vitals.zip
+
+      - name: Publish release (one per build, never replaced)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.ver.outputs.version }}"
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          $notes = "Vitals $tag, built from commit $sha.`n`nUnzip and double-click **Vitals.exe**. For temperatures, fans and power, run Libre Hardware Monitor with Options > Remote Web Server > Run (see the README)."
+          gh release create $tag Vitals.zip --title "Vitals $tag" --notes $notes --target "${{ github.sha }}" --latest
