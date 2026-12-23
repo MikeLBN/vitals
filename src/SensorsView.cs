@@ -13,7 +13,12 @@ namespace Vitals
         public int RangeSeconds = 300;
         public event EventHandler PinsChanged;
         readonly Field search;
-        readonly DarkButton reset;
+        readonly DarkButton reset, noDataBtn;
+        public Func<HashSet<string>> Shown;     // sensors the dashboard shows (marked in the list)
+        bool onlyNoData;
+        int noDataCount = -1;
+
+        static bool NoData(Sensor s) { return float.IsNaN(s.Value) && s.Text == null; }
 
         enum RowKind { Hardware, Type, Item }
         sealed class Row { public RowKind Kind; public string Text; public HardwareKind HwKind; public Sensor S; public int Count; public float Y, H; }
@@ -37,13 +42,22 @@ namespace Vitals
             search.Box.TextChanged += delegate { scroll = 0; Invalidate(); };
             reset = new DarkButton("Reset min / max");
             reset.Click += delegate { hub.ResetMinMax(); Invalidate(); };
+            noDataBtn = new DarkButton("No data");
+            noDataBtn.Click += delegate
+            {
+                onlyNoData = !onlyNoData;
+                noDataBtn.Primary = onlyNoData;
+                scroll = 0; builtVersion = -1; Invalidate();
+            };
             Controls.Add(search);
+            Controls.Add(noDataBtn);
             Controls.Add(reset);
         }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             search.SetBounds(Theme.S(18), Theme.S(12), Theme.S(300), Theme.S(34));
+            noDataBtn.Location = new Point(search.Right + Theme.S(10), Theme.S(13));
             reset.Location = new Point((int)ListRight - reset.Width - Theme.S(4), Theme.S(13));
             base.OnLayout(e);
         }
@@ -93,12 +107,22 @@ namespace Vitals
         void Build()
         {
             string filter = search.Text.Trim();
-            if (builtVersion == hub.Version && builtFilter == filter && builtPins == hub.Cfg.Layout.Count) return;
+            int nd = 0; foreach (var x in hub.Sensors) if (NoData(x)) nd++;
+            if (nd != noDataCount)
+            {
+                noDataCount = nd;
+                noDataBtn.Text = "No data (" + nd + ")";
+                if (nd == 0 && onlyNoData) { onlyNoData = false; noDataBtn.Primary = false; }
+                PerformLayout();
+                builtVersion = -1;
+            }
+            if (builtVersion == hub.Version && builtFilter == filter && builtPins == hub.Cfg.Layout.Count && !onlyNoData) return;
             builtVersion = hub.Version; builtFilter = filter; builtPins = hub.Cfg.Layout.Count;
             rows.Clear();
             string lastHw = null; Row head = null; SensorType lastType = SensorType.Other; bool typeSet = false;
             foreach (var s in hub.Sensors)
             {
+                if (onlyNoData && !NoData(s)) continue;
                 if (filter.Length > 0 && s.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0 && (s.HardwareName ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0 && TypeTitle(s.Type).IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
                 if (s.HardwareName != lastHw)
@@ -109,7 +133,7 @@ namespace Vitals
                     typeSet = false;
                 }
                 head.Count++;
-                if (collapsed.Contains(s.HardwareName) && filter.Length == 0) continue;
+                if (collapsed.Contains(s.HardwareName) && filter.Length == 0 && !onlyNoData) continue;
                 if (!typeSet || s.Type != lastType)
                 {
                     rows.Add(new Row { Kind = RowKind.Type, Text = TypeTitle(s.Type) });
@@ -230,6 +254,8 @@ namespace Vitals
             var st = g.Save();
             g.SetClip(clip);
             var nf = Theme.Font(13); var vf = Theme.Bold(13); var mf = Theme.Font(12.5f);
+            HashSet<string> shown = null;
+            try { if (Shown != null) shown = Shown(); } catch { }
             if (rows.Count == 0)
                 Draw.Text(g, hub.Sensors.Count == 0 ? "Reading sensors…" : "No sensor matches “" + search.Text.Trim() + "”.", nf, Theme.Text3, left + Theme.F(34), listTop + Theme.F(10), 0);
             foreach (var r in rows)
@@ -257,20 +283,25 @@ namespace Vitals
                 else
                 {
                     var s = r.S;
-                    bool sel = s == Selected;
+                    bool sel = s == Selected, empty = NoData(s);
                     if (sel) Draw.FillRound(g, rr, Theme.F(7), Theme.A(Theme.Accent, 46));
                     else if (r == hoverRow) Draw.FillRound(g, rr, Theme.F(7), Theme.Panel);
+                    else if (empty) Draw.FillRound(g, rr, Theme.F(7), Theme.A(Theme.Bad, 26));
                     bool pinned = hub.Cfg.IsPinned(s.Id);
-                    if (pinned || r == hoverRow)
-                        Draw.Icon(g, pinned ? "pinned" : "pin", new RectangleF(left + Theme.F(9), y + Theme.F(6), Theme.F(18), Theme.F(18)), pinned ? Theme.Accent : (hoverPin ? Theme.Text : Theme.Text3));
+                    bool onDash = !pinned && shown != null && shown.Contains(s.Id);
+                    var icr = new RectangleF(left + Theme.F(9), y + Theme.F(6), Theme.F(18), Theme.F(18));
+                    if (r == hoverRow && !pinned) Draw.Icon(g, "pin", icr, hoverPin ? Theme.Text : Theme.Text3);
+                    else if (pinned) Draw.Icon(g, "pinned", icr, Theme.Accent);
+                    else if (onDash) Draw.Icon(g, "tiles", icr, Theme.Accent);
                     float ty = y + (r.H - Theme.F(18)) / 2;
-                    Draw.TextFit(g, s.Name, nf, Theme.Text, left + Theme.F(34), ty, nameR - left - Theme.F(34), 0);
+                    Draw.TextFit(g, s.Name, nf, empty ? Theme.Text2 : Theme.Text, left + Theme.F(34), ty, nameR - left - Theme.F(34), 0);
                     if (!narrow && s.Charted)
                     {
                         Color c = s.Type == SensorType.Temperature ? Theme.Heat(float.IsNaN(s.Value) ? 40 : s.Value) : Draw.KindColor(s.Kind);
                         Draw.Spark(g, new RectangleF(sparkL, y + Theme.F(5), sparkR - sparkL, r.H - Theme.F(10)), hub, s, RangeSeconds, c);
                     }
-                    Draw.Text(g, Units.Format(s), vf, float.IsNaN(s.Value) && s.Text == null ? Theme.Text3 : Theme.Text, valR, ty, 2);
+                    if (empty) Draw.Text(g, "no data", mf, Theme.Bad, valR, ty + Theme.F(0.5f), 2);
+                    else Draw.Text(g, Units.Format(s), vf, Theme.Text, valR, ty, 2);
                     if (s.Charted)
                     {
                         Draw.Text(g, Units.Format(s.Type, s.Min), mf, Theme.Text2, minR, ty + Theme.F(0.5f), 2);

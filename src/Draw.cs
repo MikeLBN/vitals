@@ -582,6 +582,14 @@ namespace Vitals
                             g.DrawEllipse(pen, cx - s * 0.13f, cyy - s * 0.13f, s * 0.26f, s * 0.26f);
                             break;
                         }
+                    case "tiles":
+                        {
+                            // four small tiles: shown on the dashboard
+                            float q = s * 0.3f, o1 = s * 0.17f, o2 = s * 0.53f;
+                            foreach (var px in new[] { o1, o2 }) foreach (var py in new[] { o1, o2 })
+                                    FillRound(g, new RectangleF(x + px, y + py, q, q), s * 0.06f, c);
+                            break;
+                        }
                     case "pulse":
                         g.DrawLines(pen, new[] { new PointF(x + s * 0.05f, y + s * 0.55f), new PointF(x + s * 0.3f, y + s * 0.55f), new PointF(x + s * 0.42f, y + s * 0.2f),
                                                  new PointF(x + s * 0.58f, y + s * 0.88f), new PointF(x + s * 0.7f, y + s * 0.55f), new PointF(x + s * 0.95f, y + s * 0.55f) });

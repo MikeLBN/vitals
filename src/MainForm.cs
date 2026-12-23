@@ -86,6 +86,7 @@ namespace Vitals
             settings.LayoutReset += delegate { dash.Relayout(); };
             dash.LayoutChanged += delegate { SaveSoon(); };
             procs.Changed += delegate { SaveSoon(); };
+            sensors.Shown = () => dash.ShownIds();
             settings.DisplayChanged += delegate
             {
                 if (header.RangeSeconds > cfg.historyMinutes * 60) { header.RangeSeconds = cfg.historyMinutes * 60; cfg.chartSeconds = header.RangeSeconds; dash.RangeSeconds = sensors.RangeSeconds = header.RangeSeconds; }

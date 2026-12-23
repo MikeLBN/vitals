@@ -100,14 +100,24 @@ namespace Vitals
         /// <summary>Slot index k rounds back from the newest (0 = newest).</summary>
         public int Slot(int back) { return ((Head - back) % Capacity + Capacity) % Capacity; }
 
-        public Sensor Get(string id) { Sensor s; return id != null && byId.TryGetValue(id, out s) ? s : null; }
+        public Sensor Get(string id) { Sensor s; return Use(id != null && byId.TryGetValue(id, out s) ? s : null); }
+
+        /// <summary>While set, every sensor the dashboard looks up is noted here (to mark them on the Sensors page).</summary>
+        public HashSet<string> Track { get { return track; } set { track = value; trackThread = System.Threading.Thread.CurrentThread.ManagedThreadId; } }
+        HashSet<string> track; int trackThread;
+        public Sensor Use(Sensor s)
+        {
+            var t = track;
+            if (t != null && s != null && System.Threading.Thread.CurrentThread.ManagedThreadId == trackThread) t.Add(s.Id);
+            return s;
+        }
 
         /// <summary>An LHM sensor of one piece of hardware by type and name (first match), or null.</summary>
         public Sensor Find(string hardwareId, SensorType type, params string[] names)
         {
             foreach (var n in names)
                 foreach (var s in Sensors)
-                    if (s.HardwareId == hardwareId && s.Type == type && string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase)) return s;
+                    if (s.HardwareId == hardwareId && s.Type == type && string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase)) return Use(s);
             return null;
         }
 
@@ -363,8 +373,8 @@ namespace Vitals
         {
             List<Sensor> l;
             if (!candidates.TryGetValue(r, out l) || l.Count == 0) return null;
-            foreach (var s in l) if (!float.IsNaN(s.Value)) return s;
-            return l[0];
+            foreach (var s in l) if (!float.IsNaN(s.Value)) return Use(s);
+            return Use(l[0]);
         }
 
         public void Dispose()

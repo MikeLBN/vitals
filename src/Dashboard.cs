@@ -1167,7 +1167,7 @@ namespace Vitals
                         if (s.Source != "lhm" && o.Kind != s.Kind) continue;
                         string label = o.Name + (o.Type == SensorType.Temperature && o.Name.IndexOf("Temp", StringComparison.OrdinalIgnoreCase) < 0 && o.Name.IndexOf("Hot", StringComparison.OrdinalIgnoreCase) < 0 && o.Name.IndexOf("Junction", StringComparison.OrdinalIgnoreCase) < 0 ? " temp" : o.Type == SensorType.Load ? " load" : o.Type == SensorType.Power ? " power" : "");
                         string value = Units.Format(o);
-                        if (seen.Add(value + label)) into.Add(new KeyValuePair<string, string>(label, value));
+                        if (seen.Add(value + label)) { into.Add(new KeyValuePair<string, string>(label, value)); hub.Use(o); }
                         break;
                     }
             }
@@ -1189,7 +1189,8 @@ namespace Vitals
                         label = "Per core"; type = SensorType.Temperature; break;
                     default: return false;
                 }
-                return list != null && list.Count > 1;
+                if (list != null && list.Count > 1) { foreach (var o in list) hub.Use(o); return true; }
+                return false;
             }
 
             public static void Strip(Graphics g, RectangleF r, List<Sensor> list, SensorType type)
@@ -1870,6 +1871,39 @@ namespace Vitals
         public bool Knows(string key) { return Make(key + "|s") != null; }
 
         /// <summary>The tiles shown now, in order, with where each one sits ("key@x,y,w,h" in cells).</summary>
+        HashSet<string> shown; DateTime shownAt; string shownSig;
+
+        /// <summary>The ids of every sensor a dashboard tile shows (each tile drawn once off screen, closed, while the hub notes
+        /// what it looks up). Kept for a few seconds.</summary>
+        public HashSet<string> ShownIds()
+        {
+            string sig = string.Join(";", hub.Cfg.Layout.ToArray()) + "#" + hub.Version;
+            if (shown != null && sig == shownSig && DateTime.UtcNow < shownAt.AddSeconds(3)) return shown;
+            if (Width > 0) DoLayout();
+            var set = new HashSet<string>();
+            hub.Track = set;
+            try
+            {
+                using (var bmp = new Bitmap(1, 1))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    Draw.Setup(g);
+                    foreach (var t in tiles)
+                    {
+                        if (!t.Available(hub)) continue;
+                        var r = t.R.Width > 1 && t.R.Height > 1 ? new RectangleF(0, 0, t.R.Width, t.R.Height)
+                              : new RectangleF(0, 0, Theme.F(170) * t.W, Theme.F(150) * t.H);
+                        try { t.Paint(g, this, r, false); } catch { }
+                        var target = t.Target(hub);
+                        if (target != null) set.Add(target.Id);
+                    }
+                }
+            }
+            finally { hub.Track = null; }
+            shown = set; shownAt = DateTime.UtcNow; shownSig = sig;
+            return set;
+        }
+
         public List<string> Placed(int width)
         {
             Width = width;

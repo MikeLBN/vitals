@@ -56,6 +56,7 @@ namespace Vitals
             Section("Dashboard groups"); GroupTests();
             Section("Empty rows and moving groups"); RowTests();
             Section("Layout export, import and reset"); LayoutFileTests();
+            Section("Sensors page: what the dashboard shows"); ShownTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
             Console.WriteLine();
@@ -934,6 +935,26 @@ namespace Vitals
             Check(c.ApplyLayoutJson("not json") != null && c.ApplyLayoutJson("{\"intervalMs\":1000}") != null && c.tiles[0] == "gauge:CpuLoad|x", "a file that isn't a layout is refused and changes nothing");
             b.ResetLayout();
             Check(b.groups.Count == 0 && b.Layout.Count == Config.DefaultTiles.Length && !b.Layout.Exists(t => t.StartsWith("sensor:")), "Reset puts the default tiles back and removes groups and pinned sensors");
+        }
+
+        static void ShownTests()
+        {
+            var cfg = new Config();
+            var hub = new Hub(cfg);
+            hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            dash.Placed(1400);
+            var ids = dash.ShownIds();
+            var cpu = hub.Pick(Role.CpuLoad);
+            Check(ids.Count > 5 && cpu != null && ids.Contains(cpu.Id), "the CPU load gauge's sensor counts as shown (" + ids.Count + " sensors on the dashboard)");
+            Sensor other = null;
+            foreach (var x in hub.Sensors) if (!ids.Contains(x.Id) && x.Source == "lhm") { other = x; break; }
+            Check(other != null, "some sensors aren't on the dashboard" + (other != null ? ": " + other.Name : ""));
+            if (other == null) return;
+            cfg.Pin(other.Id);
+            dash.Placed(1400);
+            Check(dash.ShownIds().Contains(other.Id), "a pinned sensor counts as shown");
+            Check(hub.Track == null, "lookups aren't noted outside that check");
         }
 
         static void ProcessGroupTests()
