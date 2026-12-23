@@ -373,7 +373,7 @@ namespace Vitals
                 float sum = 0; int n = 0;
                 foreach (var c in cores) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; }
                 Title(g, R, "Processor threads", cores.Count + " threads");
-                var area = new RectangleF(R.X + Theme.F(16), R.Y + Theme.F(46), R.Width - Theme.F(32), R.Height - Theme.F(62));
+                var area = new RectangleF(R.X + Theme.F(16), R.Y + Theme.F(46), R.Width - Theme.F(32), R.Height - Theme.F(78));
                 int count = cores.Count;
                 int rows = count > 48 ? 2 : 1;
                 int perRow = (count + rows - 1) / rows;
