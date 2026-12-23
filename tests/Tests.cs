@@ -205,6 +205,9 @@ namespace Vitals
             var hub = new Hub(cfg);
             var rnd = new Random(7);
             var baseList = Fixture("lhm-new.json");
+            cfg.pinned.Add("lhm:/lpc/nct6798d/0/voltage/1");
+            cfg.pinned.Add("lhm:/gpu-nvidia/0/temperature/2");
+            cfg.pinned.Add("lhm:/amdcpu/0/power/0");
             using (var w = new WinCollector())
             {
                 // made-up activity: a game starting at -3 min, a download at -2 min
@@ -256,11 +259,6 @@ namespace Vitals
             // pretend LHM is connected for the pictures
             typeof(LhmClient).GetProperty("Connected").SetValue(hub.Lhm, true, null);
             typeof(LhmClient).GetProperty("SensorCount").SetValue(hub.Lhm, baseList.Count, null);
-            cfg.pinned.Add("lhm:/lpc/nct6798d/0/voltage/1");
-            cfg.pinned.Add("lhm:/gpu-nvidia/0/temperature/2");
-            cfg.pinned.Add("lhm:/amdcpu/0/power/0");
-            hub.Apply(new List<Reading>(), 600);   // makes the pinned list count (no new round of values though)
-            ReplayLast(hub);
 
             Shoot(hub, outDir, "dashboard", new Size(1440, 940), 0, null);
             Shoot(hub, outDir, "dashboard-narrow", new Size(900, 940), 0, null);
@@ -289,8 +287,6 @@ namespace Vitals
             return 0;
         }
 
-        static void ReplayLast(Hub hub) { }
-
         static Reading Clone(Reading b)
         {
             return new Reading { Id = b.Id, Name = b.Name, HardwareId = b.HardwareId, HardwareName = b.HardwareName, Group = b.Group, Kind = b.Kind, Type = b.Type, Value = b.Value, Source = b.Source };
@@ -301,15 +297,24 @@ namespace Vitals
             return new Reading { Id = "win:" + id, Name = name, HardwareId = hw, HardwareName = hwName, Group = "Windows", Kind = k, Type = t, Value = (float)v, Source = "win" };
         }
 
+        /// <summary>Draws the window's inside at any size (a window on the build machine can't be bigger than its small screen,
+        /// so the page is drawn as a child of a small host window instead).</summary>
         static void Shoot(Hub hub, string dir, string name, Size size, int page, Sensor select)
         {
+            using (var host = new Form())
             using (var f = new MainForm(hub))
             {
-                f.ShowInTaskbar = false;
+                host.ShowInTaskbar = false;
+                host.StartPosition = FormStartPosition.Manual;
+                host.Bounds = new Rectangle(0, 0, 300, 200);
+                f.TopLevel = false;
+                f.FormBorderStyle = FormBorderStyle.None;
                 f.WindowState = FormWindowState.Normal;
-                f.StartPosition = FormStartPosition.Manual;
+                f.MinimumSize = Size.Empty;
+                host.Controls.Add(f);
                 f.Bounds = new Rectangle(0, 0, size.Width, size.Height);
                 f.Show();
+                host.Show();
                 f.ShowPageForPreview(page, select);
                 for (int i = 0; i < 15; i++) { Application.DoEvents(); Thread.Sleep(15); }
                 using (var bmp = new Bitmap(f.Width, f.Height))
@@ -317,8 +322,8 @@ namespace Vitals
                     f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
                     bmp.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png);
                 }
-                Console.WriteLine("  picture: " + name + ".png");
-                f.Hide();
+                Console.WriteLine("  picture: " + name + ".png (" + f.Width + "x" + f.Height + ")");
+                host.Hide();
             }
         }
     }

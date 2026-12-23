@@ -14,7 +14,7 @@ namespace Vitals
 
         public int Page;
         public int RangeSeconds = 300;
-        public string UpdateTag;            // set when a newer release is out
+        public string UpdateText;           // "Update to v1.0.5" when a newer release is out (or the install's progress)
         public Func<int> MaxRange;          // the longest range the kept history covers
         readonly Hub hub;
 
@@ -105,9 +105,9 @@ namespace Vitals
             }
 
             // update available
-            if (!string.IsNullOrEmpty(UpdateTag))
+            if (!string.IsNullOrEmpty(UpdateText))
             {
-                string u = "Update to " + UpdateTag;
+                string u = UpdateText;
                 var usz = Draw.Measure(g, u, Theme.Bold(12.5f));
                 var ur = new RectangleF(rx - usz.Width - Theme.F(24), cy - Theme.F(14), usz.Width + Theme.F(24), Theme.F(28));
                 if (ur.X > leftEnd)

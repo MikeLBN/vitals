@@ -210,18 +210,20 @@ namespace Vitals
             g.Clear(Theme.Bg);
             Draw.Setup(g);
             float left = Theme.F(18), right = ListRight;
-            float colMax = right - Theme.F(10), colMin = colMax - Theme.F(84), colVal = colMin - Theme.F(92), colSpark = colVal - Theme.F(166);
-            bool narrow = colSpark < left + Theme.F(220);
-            if (narrow) { colSpark = colVal; }
+            // right edges of the value columns, and where the sparkline sits
+            float maxR = right - Theme.F(10), minR = maxR - Theme.F(92), valR = minR - Theme.F(96);
+            float sparkR = valR - Theme.F(108), sparkL = sparkR - Theme.F(150);
+            bool narrow = sparkL < left + Theme.F(230);
+            float nameR = narrow ? valR - Theme.F(110) : sparkL - Theme.F(10);
 
             // column titles
             float hy = HeadH + Theme.F(6);
             var hf = Theme.Font(11.5f);
             Draw.Text(g, hub.Sensors.Count + " sensors", hf, Theme.Text3, left + Theme.F(34), hy, 0);
-            if (!narrow) Draw.Text(g, "Last " + Draw.Ago(RangeSeconds), hf, Theme.Text3, colSpark + Theme.F(4), hy, 0);
-            Draw.Text(g, "Value", hf, Theme.Text3, colVal + Theme.F(84), hy, 2);
-            Draw.Text(g, "Min", hf, Theme.Text3, colMin + Theme.F(76), hy, 2);
-            Draw.Text(g, "Max", hf, Theme.Text3, colMax, hy, 2);
+            if (!narrow) Draw.Text(g, "Last " + Draw.Ago(RangeSeconds), hf, Theme.Text3, sparkL, hy, 0);
+            Draw.Text(g, "Value", hf, Theme.Text3, valR, hy, 2);
+            Draw.Text(g, "Min", hf, Theme.Text3, minR, hy, 2);
+            Draw.Text(g, "Max", hf, Theme.Text3, maxR, hy, 2);
 
             float listTop = HeadH + Theme.F(28);
             var clip = new RectangleF(0, listTop, right + Theme.F(4), Height - listTop);
@@ -262,15 +264,15 @@ namespace Vitals
                     if (pinned || r == hoverRow)
                         Draw.Icon(g, pinned ? "pinned" : "pin", new RectangleF(left + Theme.F(9), y + Theme.F(6), Theme.F(18), Theme.F(18)), pinned ? Theme.Accent : (hoverPin ? Theme.Text : Theme.Text3));
                     float ty = y + (r.H - Theme.F(18)) / 2;
-                    Draw.TextFit(g, s.Name, nf, Theme.Text, left + Theme.F(34), ty, colSpark - left - Theme.F(44), 0);
+                    Draw.TextFit(g, s.Name, nf, Theme.Text, left + Theme.F(34), ty, nameR - left - Theme.F(34), 0);
                     if (!narrow)
                     {
                         Color c = s.Type == SensorType.Temperature ? Theme.Heat(float.IsNaN(s.Value) ? 40 : s.Value) : Draw.KindColor(s.Kind);
-                        Draw.Spark(g, new RectangleF(colSpark + Theme.F(4), y + Theme.F(5), colVal - colSpark - Theme.F(14), r.H - Theme.F(10)), hub, s, RangeSeconds, c);
+                        Draw.Spark(g, new RectangleF(sparkL, y + Theme.F(5), sparkR - sparkL, r.H - Theme.F(10)), hub, s, RangeSeconds, c);
                     }
-                    Draw.Text(g, Units.Format(s.Type, s.Value), vf, float.IsNaN(s.Value) ? Theme.Text3 : Theme.Text, colVal + Theme.F(84), ty, 2);
-                    Draw.Text(g, Units.Format(s.Type, s.Min), mf, Theme.Text2, colMin + Theme.F(76), ty + Theme.F(0.5f), 2);
-                    Draw.Text(g, Units.Format(s.Type, s.Max), mf, Theme.Text2, colMax, ty + Theme.F(0.5f), 2);
+                    Draw.Text(g, Units.Format(s.Type, s.Value), vf, float.IsNaN(s.Value) ? Theme.Text3 : Theme.Text, valR, ty, 2);
+                    Draw.Text(g, Units.Format(s.Type, s.Min), mf, Theme.Text2, minR, ty + Theme.F(0.5f), 2);
+                    Draw.Text(g, Units.Format(s.Type, s.Max), mf, Theme.Text2, maxR, ty + Theme.F(0.5f), 2);
                 }
             }
             g.Restore(st);

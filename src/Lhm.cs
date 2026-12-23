@@ -127,6 +127,8 @@ namespace Vitals
                 else
                     r.Value = Units.ParseLoose(Json.Str(n, "Value"));
                 if (r.Type == SensorType.Other) r.Type = GuessType(sensorId);
+                // without its PawnIO driver, Libre Hardware Monitor sends exactly 0 for temperatures it can't read
+                if (r.Type == SensorType.Temperature && r.Value == 0f) r.Value = float.NaN;
                 into.Add(r);
                 return;
             }

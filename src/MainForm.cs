@@ -73,7 +73,7 @@ namespace Vitals
                 if (header.RangeSeconds > cfg.historyMinutes * 60) { header.RangeSeconds = cfg.historyMinutes * 60; cfg.chartSeconds = header.RangeSeconds; dash.RangeSeconds = sensors.RangeSeconds = header.RangeSeconds; }
                 header.Invalidate(); dash.Relayout(); sensors.Invalidate();
             };
-            settings.UpdateFound += u => { update = u; header.UpdateTag = u.Tag; header.Invalidate(); };
+            settings.UpdateFound += u => { update = u; header.UpdateText = "Update to " + u.Tag; header.Invalidate(); };
             saveTimer.Tick += delegate { saveTimer.Stop(); SaveNow(); };
             updateTimer.Tick += delegate { if (cfg.autoUpdateCheck) settings.CheckForUpdates(false); };
 
@@ -124,14 +124,14 @@ namespace Vitals
             Cursor = Cursors.WaitCursor;
             try
             {
-                Updater.Install(update, tok, t => { header.UpdateTag = t; header.Refresh(); });
+                Updater.Install(update, tok, t => { header.UpdateText = t; header.Refresh(); });
                 SaveNow();
                 Close();
             }
             catch (Exception ex)
             {
                 Cursor = Cursors.Default;
-                header.UpdateTag = update.Tag; header.Invalidate();
+                header.UpdateText = "Update to " + update.Tag; header.Invalidate();
                 MessageBox.Show(this, "The update didn't work:\r\n\r\n" + ex.Message + "\r\n\r\nYou can also download it from " + Updater.ReleasesUrl, "Vitals update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }

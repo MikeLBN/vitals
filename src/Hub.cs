@@ -189,7 +189,7 @@ namespace Vitals
             Cand(Role.GpuPower, Gpu(SensorType.Power, "GPU Package", "GPU Power", "GPU Core", "*"));
             Cand(Role.GpuMemLoad, Gpu(SensorType.Load, "GPU Memory"));
             Cand(Role.GpuClock, Gpu(SensorType.Clock, "GPU Core"));
-            Cand(Role.MemLoad, W("mem/load"), L(HardwareKind.Memory, SensorType.Load, "Memory"));
+            Cand(Role.MemLoad, W("mem/load"), L(HardwareKind.Memory, SensorType.Load, "Memory").FindAll(x => !x.HardwareId.StartsWith("/vram")));
             Cand(Role.MemUsed, W("mem/used"));
             Cand(Role.MemTotal, W("mem/total"));
             Cand(Role.NetDown, W("net/down"));
