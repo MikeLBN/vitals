@@ -50,6 +50,7 @@ namespace Vitals
             Section("Sharing: the built-in server and a window that watches it"); ServerTests();
             Section("Watching a PC that only runs Libre Hardware Monitor"); RemoteLhmTests();
             Section("Dashboard tiles"); TileTests();
+            Section("Moving and resizing tiles keeps the others in place"); DragTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -529,6 +530,104 @@ namespace Vitals
             Check(old.IsPinned("win:cpu/load") && old.IsPinned("lhm:/amdcpu/0/temperature/2") && old.IndexOf("gauge:CpuLoad") >= 0, "sensors pinned in 1.0.4 stay pinned");
         }
 
+        static Dictionary<string, string> Cells(List<string> placed)
+        {
+            var d = new Dictionary<string, string>();
+            foreach (var p in placed) d[p.Substring(0, p.IndexOf('@'))] = p.Substring(p.IndexOf('@') + 1);
+            return d;
+        }
+
+        static bool NoOverlap(List<string> placed)
+        {
+            var cells = new HashSet<string>();
+            foreach (var p in placed)
+            {
+                var n = p.Substring(p.IndexOf('@') + 1).Split(',');
+                int x = int.Parse(n[0]), y = int.Parse(n[1]), w = int.Parse(n[2]), h = int.Parse(n[3]);
+                for (int i = x; i < x + w; i++) for (int j = y; j < y + h; j++) if (!cells.Add(i + "," + j)) return false;
+            }
+            return true;
+        }
+
+        static void DragTests()
+        {
+            var cfg = new Config();
+            var hub = new Hub(cfg);
+            hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            var before = Cells(dash.Placed(1400));       // 8 columns
+            var order = new List<string>(); foreach (var e in cfg.Layout) order.Add(Config.KeyOf(e));
+
+            // a small tile dropped on an empty cell far below: nothing else moves
+            dash.DropForTest("gauge:CpuLoad", 7, 8);
+            var after = Cells(dash.Placed(1400));
+            Check(after["gauge:CpuLoad"] == "7,8,1,1", "the dropped tile lands where it was dropped: " + after["gauge:CpuLoad"]);
+            bool same = true;
+            foreach (var kv in before) if (kv.Key != "gauge:CpuLoad" && after[kv.Value == null ? kv.Key : kv.Key] != kv.Value) { same = false; Console.WriteLine("         moved: " + kv.Key + " " + kv.Value + " -> " + after[kv.Key]); }
+            Check(same, "every other tile stays where it was (no tile jumps into the hole it left)");
+            var order2 = new List<string>(); foreach (var e in cfg.Layout) order2.Add(Config.KeyOf(e));
+            Check(string.Join(",", order.ToArray()) == string.Join(",", order2.ToArray()), "the saved order of tiles doesn't change");
+
+            // dropped onto other tiles: only the ones in the way move, straight down; tiles above stay
+            before = after;
+            var target = before["card:system"].Split(',');     // a wide tile on row 2
+            int tc = int.Parse(target[0]), tr = int.Parse(target[1]);
+            dash.DropForTest("gauge:Battery", tc, tr);
+            after = Cells(dash.Placed(1400));
+            Check(after["gauge:Battery"] == tc + "," + tr + ",1,1", "lands on an occupied cell: " + after["gauge:Battery"]);
+            bool aboveSame = true, onlyDown = true;
+            foreach (var kv in before)
+            {
+                if (kv.Key == "gauge:Battery") continue;
+                var a = kv.Value.Split(','); var b = after[kv.Key].Split(',');
+                if (int.Parse(a[1]) + int.Parse(a[3]) <= tr && kv.Value != after[kv.Key]) aboveSame = false;
+                if (a[0] != b[0] || int.Parse(b[1]) < int.Parse(a[1])) onlyDown = false;
+            }
+            Check(aboveSame, "tiles above the drop point don't move");
+            Check(onlyDown, "tiles in the way only move down, in their own columns");
+            Check(after["card:system"].Split(',')[1] != tr.ToString(), "the tile that was there made room: " + after["card:system"]);
+            Check(NoOverlap(dash.Placed(1400)), "no two tiles overlap");
+
+            // new readings and redraws don't move anything
+            before = after;
+            var more = Sample(); more.Add(W("sys/handles", "Handles", "win/system", "Windows · System", HardwareKind.Windows, SensorType.Count, 1000));
+            hub.Apply(more, 1);
+            after = Cells(dash.Placed(1400));
+            bool stable = true; foreach (var kv in before) if (after[kv.Key] != kv.Value) stable = false;
+            Check(stable, "new readings don't move any tile");
+
+            // the places are kept in the settings
+            var json = cfg.Layout.ToArray();
+            var dash2 = new Dashboard(hub);
+            var again = Cells(dash2.Placed(1400));
+            stable = true; foreach (var kv in after) if (again[kv.Key] != kv.Value) stable = false;
+            Check(stable, "another window (or the next start) shows the same places: " + json[0]);
+
+            // a narrower window puts what doesn't fit at the first free spot; widening it again brings the places back
+            var narrow = dash.Placed(700);
+            Check(NoOverlap(narrow), "narrow window: no overlap");
+            after = Cells(dash.Placed(1400));
+            stable = true; foreach (var kv in again) if (after[kv.Key] != kv.Value) stable = false;
+            Check(stable, "wide again: every tile back in its place");
+
+            // resizing to big wide pushes only what's in the way
+            before = after;
+            dash.ResizeForTest("gauge:CpuTemp", 'x');
+            after = Cells(dash.Placed(1400));
+            var ct = after["gauge:CpuTemp"].Split(',');
+            Check(ct[2] == "4" && ct[3] == "2", "big wide: " + after["gauge:CpuTemp"]);
+            int ctRow = int.Parse(ct[1]);
+            aboveSame = true;
+            foreach (var kv in before) { var a = kv.Value.Split(','); if (int.Parse(a[1]) + int.Parse(a[3]) <= ctRow && kv.Key != "gauge:CpuTemp" && after[kv.Key] != kv.Value) aboveSame = false; }
+            Check(aboveSame && NoOverlap(dash.Placed(1400)), "tiles above stay, nothing overlaps");
+
+            // old layouts without places still pack the same way as before
+            var cfg3 = new Config(); var h3 = new Hub(cfg3); h3.Apply(Sample(), 0);
+            Check(Cells(new Dashboard(h3).Placed(1400))["chart:cpu"] == "0,1,2,2", "a layout without places is packed as before");
+            Check(Config.KeyOf("sensor:lhm:/cpu/0/load/1|s|3,4") == "sensor:lhm:/cpu/0/load/1" && Config.SizeOf("gauge:CpuLoad|x|3,4") == 'x', "reads key, size and place");
+            int c0, r0; Check(Config.PlaceOf("gauge:CpuLoad|x|3,4", out c0, out r0) && c0 == 3 && r0 == 4 && !Config.PlaceOf("gauge:CpuLoad|s", out c0, out r0), "place is optional");
+        }
+
         static int LiveLhm(string url)
         {
             var c = new LhmClient { BaseUrl = url };
@@ -625,6 +724,11 @@ namespace Vitals
             cfg.Layout[cfg.IndexOf("gauge:CpuTemp")] = "gauge:CpuTemp|e";
             cfg.Layout[cfg.IndexOf("chart:gpu")] = "chart:gpu|e";
             Shoot(hub, outDir, "dashboard-sizes", new Size(1440, 1480), 0, null);
+            cfg.tiles = new List<string>();
+            foreach (var k in new[] { "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:system",
+                                      "chart:cpu", "chart:net", "chart:disk", "chart:power", "gauge:CpuLoad", "gauge:GpuTemp", "sensor:lhm:/gpu-nvidia/0/temperature/2" })
+                cfg.tiles.Add(k + "|s");
+            Shoot(hub, outDir, "dashboard-small-tiles", new Size(1440, 700), 0, null);
             cfg.tiles = keep;
             Shoot(hub, outDir, "processes", new Size(1440, 940), 2, null);
             Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);

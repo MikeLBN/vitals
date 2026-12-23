@@ -109,7 +109,9 @@ namespace Vitals
             return c;
         }
 
-        // ---- dashboard tiles: "key|size", size s (small 1x1), w (wide 2x1) or b (big 2x2) ----
+        // ---- dashboard tiles: "key|size" or "key|size|col,row" ----
+        // size: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2, e expanded 3x2. col,row: where it was put by hand;
+        // tiles without a place fill the first free spot.
 
         public static readonly string[] DefaultTiles =
         {
@@ -122,8 +124,23 @@ namespace Vitals
 
         public List<string> Layout { get { if (tiles.Count == 0) tiles.AddRange(DefaultTiles); return tiles; } }
 
-        public static string KeyOf(string tile) { int i = tile.LastIndexOf('|'); return i > 0 ? tile.Substring(0, i) : tile; }
-        public static char SizeOf(string tile) { int i = tile.LastIndexOf('|'); return i > 0 && i + 1 < tile.Length ? tile[i + 1] : 's'; }
+        public static string KeyOf(string tile) { int i = tile.IndexOf('|'); return i > 0 ? tile.Substring(0, i) : tile; }
+        public static char SizeOf(string tile) { int i = tile.IndexOf('|'); return i > 0 && i + 1 < tile.Length ? tile[i + 1] : 's'; }
+
+        /// <summary>The tile's place on the grid when it was put there by hand.</summary>
+        public static bool PlaceOf(string tile, out int col, out int row)
+        {
+            col = row = -1;
+            var parts = tile.Split('|');
+            if (parts.Length < 3) return false;
+            var cr = parts[2].Split(',');
+            return cr.Length == 2 && int.TryParse(cr[0], out col) && int.TryParse(cr[1], out row) && col >= 0 && row >= 0 && col < 64 && row < 1000;
+        }
+
+        public static string Entry(string key, char size, int col, int row)
+        {
+            return key + "|" + size + (col >= 0 && row >= 0 ? "|" + col + "," + row : "");
+        }
 
         public int IndexOf(string key) { var l = Layout; for (int i = 0; i < l.Count; i++) if (KeyOf(l[i]) == key) return i; return -1; }
         public bool IsPinned(string sensorId) { return IndexOf("sensor:" + sensorId) >= 0; }
