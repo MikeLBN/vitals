@@ -18,11 +18,10 @@ namespace Vitals
         public int chartSeconds = 300;
         public bool fahrenheit = false;
         public bool alwaysOnTop = false;
-        public List<string> pinned = new List<string>();
-        public List<string> pinAsGauge = new List<string>();   // pinned sensors shown as gauges (the rest as small cards)
-        public List<string> hidden = new List<string>();       // dashboard cards switched off ("gauge:CpuTemp", "chart:Network", "card:fans" …)
-        public int gaugeSize = 1;                              // 0 small, 1 medium, 2 large
+        public List<string> tiles = new List<string>();        // dashboard layout in order: "gauge:CpuLoad|s", "chart:net|w", "sensor:<id>|s" …; empty = default
         public bool chartFill = true;                          // filled area under chart lines
+        public bool shareEnabled = false;                      // serve this PC's data to other Vitals windows and browsers
+        public int sharePort = 8086;
         public int winX = int.MinValue, winY = int.MinValue, winW = 0, winH = 0;
         public bool winMax = false;
         public string updateToken = "";      // DPAPI-encrypted GitHub token (the repository is private)
@@ -64,16 +63,25 @@ namespace Vitals
 
         public static Config Load(string path)
         {
-            var c = new Config();
             try
             {
                 if (!File.Exists(path))
                 {
                     // v1.0.1–1.0.3 kept settings in %APPDATA%\Vitals: take them over once (that file is left alone)
                     string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vitals", "settings.json");
-                    if (Profile == null && File.Exists(old)) path = old; else return c;
+                    if (Profile == null && File.Exists(old)) path = old; else return new Config();
                 }
-                var d = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                return FromJson(File.ReadAllText(path, Encoding.UTF8));
+            }
+            catch { return new Config(); }
+        }
+
+        public static Config FromJson(string json)
+        {
+            var c = new Config();
+            try
+            {
+                var d = Json.Parse(json) as Dictionary<string, object>;
                 if (d == null) return c;
                 c.lhmUrl = Json.Str(d, "lhmUrl") ?? c.lhmUrl;
                 c.lhmUser = Json.Str(d, "lhmUser") ?? "";
@@ -84,13 +92,11 @@ namespace Vitals
                 c.chartSeconds = Clamp((int)Json.Num(d, "chartSeconds", 300), 30, 3 * 3600);
                 c.fahrenheit = Json.Bool(d, "fahrenheit", false);
                 c.alwaysOnTop = Json.Bool(d, "alwaysOnTop", false);
-                object p;
-                if (d.TryGetValue("pinned", out p) && p is List<object>)
-                    foreach (var x in (List<object>)p) if (x is string && !c.pinned.Contains((string)x)) c.pinned.Add((string)x);
-                c.pinAsGauge = Strings(d, "pinAsGauge");
-                c.hidden = Strings(d, "hidden");
-                c.gaugeSize = Clamp((int)Json.Num(d, "gaugeSize", 1), 0, 2);
+                c.tiles = Strings(d, "tiles");
+                foreach (var id in Strings(d, "pinned")) c.Pin(id);       // v1.0.1–1.0.4 kept pinned sensors in their own list
                 c.chartFill = Json.Bool(d, "chartFill", true);
+                c.shareEnabled = Json.Bool(d, "shareEnabled", false);
+                c.sharePort = Clamp((int)Json.Num(d, "sharePort", 8086), 1024, 65535);
                 c.winX = (int)Json.Num(d, "winX", int.MinValue);
                 c.winY = (int)Json.Num(d, "winY", int.MinValue);
                 c.winW = (int)Json.Num(d, "winW", 0);
@@ -102,6 +108,27 @@ namespace Vitals
             catch { }
             return c;
         }
+
+        // ---- dashboard tiles: "key|size", size s (small 1x1), w (wide 2x1) or b (big 2x2) ----
+
+        public static readonly string[] DefaultTiles =
+        {
+            "gauge:CpuLoad|s", "gauge:CpuTemp|s", "gauge:GpuLoad|s", "gauge:GpuTemp|s", "gauge:MemLoad|s", "gauge:CpuClock|s",
+            "gauge:CpuPower|s", "gauge:GpuPower|s", "gauge:Battery|s",
+            "chart:cpu|b", "chart:gpu|w", "chart:net|w", "chart:disk|w",
+            "card:threads|w", "card:coreclocks|w", "card:fans|w", "card:drives|w", "card:system|w", "card:memory|w",
+            "card:battery|w", "card:health|w", "card:nics|w", "chart:power|w", "chart:clocks|w", "chart:mem|w"
+        };
+
+        public List<string> Layout { get { if (tiles.Count == 0) tiles.AddRange(DefaultTiles); return tiles; } }
+
+        public static string KeyOf(string tile) { int i = tile.LastIndexOf('|'); return i > 0 ? tile.Substring(0, i) : tile; }
+        public static char SizeOf(string tile) { int i = tile.LastIndexOf('|'); return i > 0 && i + 1 < tile.Length ? tile[i + 1] : 's'; }
+
+        public int IndexOf(string key) { var l = Layout; for (int i = 0; i < l.Count; i++) if (KeyOf(l[i]) == key) return i; return -1; }
+        public bool IsPinned(string sensorId) { return IndexOf("sensor:" + sensorId) >= 0; }
+        public void Pin(string sensorId) { if (!IsPinned(sensorId)) Layout.Add("sensor:" + sensorId + "|s"); }
+        public void Unpin(string sensorId) { int i = IndexOf("sensor:" + sensorId); if (i >= 0) Layout.RemoveAt(i); }
 
         static List<string> Strings(Dictionary<string, object> d, string key)
         {
@@ -122,10 +149,8 @@ namespace Vitals
                 d["lhmUrl"] = lhmUrl; d["lhmUser"] = lhmUser; d["lhmPassword"] = lhmPassword; d["lhmEnabled"] = lhmEnabled;
                 d["intervalMs"] = intervalMs; d["historyMinutes"] = historyMinutes; d["chartSeconds"] = chartSeconds;
                 d["fahrenheit"] = fahrenheit; d["alwaysOnTop"] = alwaysOnTop;
-                d["pinned"] = new List<object>(pinned.ToArray());
-                d["pinAsGauge"] = new List<object>(pinAsGauge.ToArray());
-                d["hidden"] = new List<object>(hidden.ToArray());
-                d["gaugeSize"] = gaugeSize; d["chartFill"] = chartFill;
+                d["tiles"] = new List<object>(tiles.ToArray());
+                d["chartFill"] = chartFill; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
                 d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));

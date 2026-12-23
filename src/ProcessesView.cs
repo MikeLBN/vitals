@@ -10,6 +10,11 @@ namespace Vitals
     sealed class ProcessesView : Canvas
     {
         readonly ProcSampler sampler = new ProcSampler();
+        readonly Hub hub;
+        /// <summary>This PC, or another PC whose Vitals shares its processes (then read-only).</summary>
+        public bool Available { get { return !hub.IsRemote || hub.RemoteProcs != null; } }
+        bool ReadOnly { get { return hub.IsRemote; } }
+        List<Proc> Source { get { return hub.IsRemote ? (hub.RemoteProcs ?? new List<Proc>()) : sampler.List; } }
         readonly Field search;
         readonly DarkButton endBtn, treeBtn;
         readonly Timer timer = new Timer { Interval = 1500 };
@@ -25,8 +30,9 @@ namespace Vitals
         float HeadH { get { return Theme.F(58); } }
         float RowH { get { return Theme.F(28); } }
 
-        public ProcessesView()
+        public ProcessesView(Hub h)
         {
+            hub = h;
             search = new Field("Search processes", false);
             search.Box.TextChanged += delegate { scroll = 0; Rebuild(); Invalidate(); };
             endBtn = new DarkButton("End task");
@@ -35,6 +41,11 @@ namespace Vitals
             treeBtn.Click += delegate { EndTree(selected); };
             Controls.Add(search); Controls.Add(endBtn); Controls.Add(treeBtn);
             timer.Tick += delegate { Refresh2(); };
+            if (hub.IsRemote)
+            {
+                endBtn.Visible = treeBtn.Visible = false;
+                hub.Updated += delegate { if (Visible) { Rebuild(); Invalidate(); } };
+            }
         }
 
         protected override void OnLayout(LayoutEventArgs e)
@@ -48,7 +59,7 @@ namespace Vitals
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (Visible)
+            if (Visible && !hub.IsRemote)
             {
                 sampler.Sample();                 // the first round only sets the starting point for CPU and I/O
                 var once = new Timer { Interval = 400 };
@@ -63,7 +74,7 @@ namespace Vitals
         {
             var f = FindForm();
             if (!Visible || (f != null && f.WindowState == FormWindowState.Minimized)) return;
-            try { sampler.Sample(); } catch { }
+            if (!hub.IsRemote) try { sampler.Sample(); } catch { }
             Rebuild();
             Invalidate();
         }
@@ -72,7 +83,7 @@ namespace Vitals
         {
             string q = search.Text.Trim();
             rows.Clear();
-            foreach (var p in sampler.List)
+            foreach (var p in Source)
                 if (q.Length == 0 || p.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || p.Pid.ToString() == q) rows.Add(p);
             Comparison<Proc> cmp;
             switch (sortCol)
@@ -87,7 +98,7 @@ namespace Vitals
             rows.Sort((a, b) => { int r = cmp(a, b); if (r == 0) r = a.Pid.CompareTo(b.Pid); return sortDesc ? -r : r; });
             selected = null;
             foreach (var p in rows) if (p.Pid == selectedPid && p.CreateTime == selectedCreate) { selected = p; break; }
-            endBtn.Enabled = treeBtn.Enabled = selected != null;
+            endBtn.Enabled = treeBtn.Enabled = selected != null && !ReadOnly;
             float max = Math.Max(0, rows.Count * RowH - (Height - HeadH - Theme.F(60)));
             if (scroll > max) scroll = max;
         }
@@ -143,14 +154,14 @@ namespace Vitals
             if (r >= 0)
             {
                 Select(rows[r]);
-                if (e.Button == MouseButtons.Right) ShowMenu(rows[r], e.Location);
+                if (e.Button == MouseButtons.Right && !ReadOnly) ShowMenu(rows[r], e.Location);
             }
             base.OnMouseDown(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Delete && selected != null) { EndTask(selected); e.Handled = true; }
+            if (e.KeyCode == Keys.Delete && selected != null && !ReadOnly) { EndTask(selected); e.Handled = true; }
             if ((e.KeyCode == Keys.Down || e.KeyCode == Keys.Up) && rows.Count > 0)
             {
                 int i = selected != null ? rows.IndexOf(selected) : -1;
@@ -166,7 +177,7 @@ namespace Vitals
         void Select(Proc p)
         {
             selected = p; selectedPid = p.Pid; selectedCreate = p.CreateTime;
-            endBtn.Enabled = treeBtn.Enabled = true;
+            endBtn.Enabled = treeBtn.Enabled = !ReadOnly;
             Invalidate();
         }
 
@@ -285,7 +296,10 @@ namespace Vitals
                 float sy = top + (view - th) * Math.Min(1, scroll / Math.Max(1, total - view));
                 Draw.FillRound(g, new RectangleF(Width - Theme.F(12), sy, Theme.F(4), th), Theme.F(2), Theme.A(Theme.Text3, 120));
             }
-            string foot = sampler.List.Count + " processes · CPU " + sampler.TotalCpu.ToString("0", Units.US) + "% · right-click a process for more · memory is private working set, like Task Manager";
+            float cpuSum = 0; foreach (var p in Source) cpuSum += p.Cpu;
+            string foot = ReadOnly
+                ? Source.Count + " processes on " + hub.MachineName + " · CPU " + cpuSum.ToString("0", Units.US) + "% · read-only: processes on another PC can't be ended from here"
+                : Source.Count + " processes · CPU " + cpuSum.ToString("0", Units.US) + "% · right-click a process for more · Delete ends the selected one · memory is private working set, like Task Manager";
             if (message != null && DateTime.Now < messageUntil) Draw.TextFit(g, message, Theme.Bold(12.5f), Theme.Warn, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
             else Draw.TextFit(g, foot, Theme.Font(12), Theme.Text3, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
         }

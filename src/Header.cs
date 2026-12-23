@@ -8,7 +8,9 @@ namespace Vitals
 {
     sealed class Header : Canvas
     {
-        public static readonly string[] Pages = { "Dashboard", "Sensors", "Settings" };
+        public const int DashboardPage = 0, SensorsPage = 1, ProcessesPage = 2, SettingsPage = 3;
+        static readonly string[] PageNames = { "Dashboard", "Sensors", "Processes", "Settings" };
+        public bool ShowProcesses = true;    // off in windows that watch another PC through Libre Hardware Monitor only
         public static readonly int[] Ranges = { 60, 300, 900, 3600 };
         static readonly string[] RangeNames = { "1 min", "5 min", "15 min", "1 h" };
 
@@ -70,16 +72,17 @@ namespace Vitals
             // pages
             var tf = Theme.Font(13.5f);
             var tb = Theme.Bold(13.5f);
-            for (int i = 0; i < Pages.Length; i++)
+            for (int i = 0; i < PageNames.Length; i++)
             {
+                if (i == ProcessesPage && !ShowProcesses) continue;
                 int idx = i;
                 var f = i == Page ? tb : tf;
-                var sz = Draw.Measure(g, Pages[i], f);
+                var sz = Draw.Measure(g, PageNames[i], f);
                 var r = new RectangleF(x, cy - Theme.F(15), sz.Width + Theme.F(24), Theme.F(30));
                 bool hv = hover == hits.Count;
                 if (i == Page) Draw.FillRound(g, r, Theme.F(8), Theme.Panel2);
                 else if (hv) Draw.FillRound(g, r, Theme.F(8), Theme.Panel);
-                Draw.Text(g, Pages[i], f, i == Page ? Theme.Text : (hv ? Theme.Text : Theme.Text2), r.X + r.Width / 2, cy - sz.Height / 2, 1);
+                Draw.Text(g, PageNames[i], f, i == Page ? Theme.Text : (hv ? Theme.Text : Theme.Text2), r.X + r.Width / 2, cy - sz.Height / 2, 1);
                 hits.Add(new KeyValuePair<RectangleF, Action>(r, () => SetPage(idx)));
                 x = r.Right + Theme.F(4);
             }
@@ -90,15 +93,19 @@ namespace Vitals
             var sf = Theme.Font(12.5f);
 
             // source status
-            bool on = hub.Cfg.lhmEnabled && hub.Lhm.Connected;
-            string st = !hub.Cfg.lhmEnabled ? "Libre Hardware Monitor off" : on ? "Libre Hardware Monitor" : "Libre Hardware Monitor not found";
+            bool on = hub.SourceConnected;
+            bool off = !hub.IsRemote && !hub.Cfg.lhmEnabled;
+            string st;
+            if (hub.IsRemote) st = on ? hub.MachineName + (hub.Remote.Kind == "Vitals" ? " · Vitals" : " · Libre Hardware Monitor") : "Can't reach " + hub.Remote.Host;
+            else st = off ? "Libre Hardware Monitor off" : on ? "Libre Hardware Monitor" : "Libre Hardware Monitor not found";
+            if (!hub.IsRemote && hub.Share != null && hub.Share.Running) st += " · sharing";
             var ssz = Draw.Measure(g, st, sf);
             var sr = new RectangleF(rx - ssz.Width - Theme.F(34), cy - Theme.F(14), ssz.Width + Theme.F(34), Theme.F(28));
             if (sr.X > leftEnd)
             {
                 bool hv = hover == hits.Count;
                 Draw.FillRound(g, sr, sr.Height / 2, hv ? Theme.Hover : Theme.Panel);
-                Draw.Dot(g, sr.X + Theme.F(15), cy, Theme.F(4), !hub.Cfg.lhmEnabled ? Theme.Text3 : on ? Theme.Good : Theme.Bad);
+                Draw.Dot(g, sr.X + Theme.F(15), cy, Theme.F(4), off ? Theme.Text3 : on ? Theme.Good : Theme.Bad);
                 Draw.Text(g, st, sf, on ? Theme.Text2 : Theme.Text, sr.X + Theme.F(26), cy - ssz.Height / 2, 0);
                 hits.Add(new KeyValuePair<RectangleF, Action>(sr, () => { if (StatusClicked != null) StatusClicked(this, EventArgs.Empty); }));
                 rx = sr.X - Theme.F(10);
@@ -121,7 +128,7 @@ namespace Vitals
             }
 
             // time range (dashboard and sensors)
-            if (Page != 2)
+            if (Page == DashboardPage || Page == SensorsPage)
             {
                 float w = 0;
                 var ws = new float[Ranges.Length];

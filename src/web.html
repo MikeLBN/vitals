@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vitals</title>
+<style>
+:root{--bg:#0e1014;--panel:#171a21;--panel2:#1f232c;--line:#262b35;--text:#e8eaf0;--text2:#a5abb8;--text3:#6b7280;--accent:#6c8cff;--good:#3ecf8e;--warn:#f5a524;--bad:#f25c5c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:16px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:19px;margin:0;font-weight:600}
+header .pill{display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:99px;padding:5px 12px;color:var(--text2);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--text3)}
+header .grow{flex:1}
+main{padding:20px 24px 40px;max-width:1500px;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.card{background:var(--panel);border-radius:12px;padding:12px 14px;min-height:150px;position:relative;overflow:hidden}
+.card h2{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .sub{color:var(--text3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gauge{display:block;margin:2px auto 0;width:118px;height:82px}
+.gauge .num{font-size:24px;font-weight:600;fill:var(--text)}
+.gauge .unit{font-size:12px;fill:var(--text2)}
+.big{font-size:26px;font-weight:600}
+.big small{font-size:13px;color:var(--text2);font-weight:400;margin-left:4px}
+.spark{position:absolute;left:10px;right:10px;bottom:10px;height:34px;width:calc(100% - 20px)}
+section{margin-top:28px}
+section > h3{font-size:16px;margin:0 0 10px;font-weight:600;display:flex;align-items:center;gap:12px}
+input[type=search]{background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px 10px;font:inherit;font-size:13px;width:220px;outline:none}
+input[type=search]:focus{border-color:var(--accent)}
+table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:12px;overflow:hidden;font-size:13px}
+th,td{text-align:left;padding:7px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--text2);font-weight:600;cursor:pointer;user-select:none;background:var(--panel2)}
+th.num,td.num{text-align:right}
+tr.hw td{color:var(--text);font-weight:600;background:var(--panel2)}
+td.dim{color:var(--text3)}
+.note{color:var(--text3);font-size:12px;margin-top:8px}
+.err{background:var(--panel);border-radius:12px;padding:14px 16px;color:var(--warn);margin-bottom:14px;display:none}
+@media (max-width:600px){header{padding:12px 14px}main{padding:14px}.grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Vitals</h1>
+  <div class="grow"></div>
+  <div class="pill"><span class="dot" id="dot"></span><span id="status">Connecting…</span></div>
+</header>
+<main>
+  <div class="err" id="err"></div>
+  <div class="grid" id="tiles"></div>
+  <section id="procSection" style="display:none">
+    <h3>Processes <input type="search" id="procFilter" placeholder="Search processes"></h3>
+    <table><thead><tr id="procHead"></tr></thead><tbody id="procBody"></tbody></table>
+    <div class="note">Read-only: processes can only be ended on that PC itself.</div>
+  </section>
+  <section>
+    <h3>All sensors <input type="search" id="sensFilter" placeholder="Search sensors"></h3>
+    <table><thead><tr><th>Sensor</th><th class="num">Value</th><th class="num">Lowest</th><th class="num">Highest</th></tr></thead><tbody id="sensBody"></tbody></table>
+  </section>
+</main>
+<script>
+"use strict";
+var hist = {}, mins = {}, maxs = {}, KEEP = 120, data = null, timer = null;
+var procSort = {key: "cpu", desc: true};
+var $ = function (id) { return document.getElementById(id); };
+
+function bytes(b) {
+  var u = ["B", "KB", "MB", "GB", "TB", "PB"], i = 0, a = Math.abs(b);
+  while (a >= 1000 && i < u.length - 1) { a /= 1024; b /= 1024; i++; }
+  return [i == 0 ? b.toFixed(0) : b.toFixed(Math.abs(b) < 10 ? 1 : 0), u[i]];
+}
+function dur(s) {
+  var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? d + "d " + h + "h " + m + "m" : h ? h + "h " + m + "m" : m + "m " + Math.floor(s % 60) + "s";
+}
+function split(type, v, unit) {
+  if (v == null || isNaN(v)) return ["–", unit || ""];
+  switch (type) {
+    case "Load": case "Control": case "Level": case "Humidity": return [v.toFixed(v < 10 ? 1 : 0), "%"];
+    case "Temperature": return [v.toFixed(0), "°C"];
+    case "Clock": return v >= 1000 ? [(v / 1000).toFixed(2), "GHz"] : [v.toFixed(0), "MHz"];
+    case "Power": return [v.toFixed(v < 10 ? 1 : 0), "W"];
+    case "Voltage": return [v.toFixed(3), "V"];
+    case "Current": return [v.toFixed(2), "A"];
+    case "Fan": return [Math.round(v).toLocaleString("en-US"), "RPM"];
+    case "Data": return bytes(v * 1073741824);
+    case "SmallData": return bytes(v * 1048576);
+    case "Bytes": return bytes(v);
+    case "Throughput": var b = bytes(v); return [b[0], b[1] + "/s"];
+    case "TimeSpan": return [dur(v), ""];
+    case "Count": case "Energy": return [Math.round(v).toLocaleString("en-US"), unit || ""];
+    case "Factor": return [v.toFixed(3), ""];
+    default: return [Math.abs(v) < 100 ? String(Math.round(v * 100) / 100) : Math.round(v).toLocaleString("en-US"), unit || ""];
+  }
+}
+function fmt(s, v) {
+  if (s.text != null && v === undefined) return s.text;
+  var p = split(s.type, v === undefined ? s.value : v, s.unit);
+  return p[1] ? p[0] + " " + p[1] : p[0];
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]; }); }
+
+function heat(t) {   // °C to a color from teal to red
+  var stops = [[30, [62, 207, 142]], [60, [245, 165, 36]], [85, [242, 92, 92]]];
+  if (t <= stops[0][0]) return "rgb(" + stops[0][1] + ")";
+  for (var i = 1; i < stops.length; i++) if (t <= stops[i][0]) {
+    var a = stops[i - 1], b = stops[i], f = (t - a[0]) / (b[0] - a[0]);
+    return "rgb(" + a[1].map(function (x, k) { return Math.round(x + (b[1][k] - x) * f); }) + ")";
+  }
+  return "rgb(" + stops[2][1] + ")";
+}
+function loadColor(f) { return heat(30 + f * 55); }
+
+function arc(f) {
+  var a0 = Math.PI * 0.8, a1 = Math.PI * 2.2, r = 46, cx = 59, cy = 56;
+  var a = a0 + (a1 - a0) * Math.max(0, Math.min(1, f));
+  function pt(x) { return (cx + r * Math.cos(x)).toFixed(1) + " " + (cy + r * Math.sin(x)).toFixed(1); }
+  return { track: "M" + pt(a0) + " A" + r + " " + r + " 0 1 1 " + pt(a1), value: f > 0.002 ? "M" + pt(a0) + " A" + r + " " + r + " 0 " + (a - a0 > Math.PI ? 1 : 0) + " 1 " + pt(a) : "" };
+}
+function spark(id, color) {
+  var h = hist[id]; if (!h || h.length < 2) return "";
+  var lo = Infinity, hi = -Infinity;
+  h.forEach(function (v) { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  if (lo == Infinity) return "";
+  if (hi - lo < 1e-9) { hi = lo + 1; lo = lo - 1; }
+  var pts = [];
+  h.forEach(function (v, i) { if (v != null) pts.push((i / (KEEP - 1) * 100).toFixed(2) + "," + (32 - (v - lo) / (hi - lo) * 30).toFixed(2)); });
+  return '<svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><polyline fill="none" stroke="' + color + '" stroke-width="1.6" vector-effect="non-scaling-stroke" points="' + pts.join(" ") + '"/></svg>';
+}
+
+var GAUGES = [["CpuLoad", "CPU"], ["CpuTemp", "CPU temperature"], ["CpuClock", "CPU clock"], ["CpuPower", "CPU power"],
+              ["GpuLoad", "GPU"], ["GpuTemp", "GPU temperature"], ["GpuPower", "GPU power"], ["MemLoad", "Memory"],
+              ["DiskActive", "Disk activity"], ["Battery", "Battery"]];
+var PAIRS = [["Network", "NetDown", "NetUp", "↓", "↑"], ["Disks", "DiskRead", "DiskWrite", "Read", "Write"]];
+
+function gaugeFrac(role, s) {
+  var v = s.value;
+  if (s.type == "Temperature") return [(v - 20) / 80, heat(v)];
+  if (s.type == "Power") { var top = Math.max(role == "GpuPower" ? 150 : 45, (maxs[s.id] || 0) * 1.15); return [v / top, "#f5a524"]; }
+  if (s.type == "Clock") { var top2 = Math.max(1000, (maxs[s.id] || 0) * 1.05); return [v / top2, "#7c9cff"]; }
+  if (role == "Battery") return [v / 100, heat(95 - v * 0.55)];
+  return [v / 100, loadColor(v / 100)];
+}
+
+function render() {
+  var d = data, byId = {}, picks = d.picks || {};
+  d.sensors.forEach(function (s) { byId[s.id] = s; });
+  $("title").textContent = "Vitals · " + (d.machine || "");
+  document.title = "Vitals · " + (d.machine || "");
+  var html = [];
+  GAUGES.forEach(function (g) {
+    var s = byId[picks[g[0]]];
+    if (!s || s.value == null) return;
+    var fc = gaugeFrac(g[0], s), a = arc(fc[0]), p = split(s.type, s.value, s.unit);
+    var sub = s.hwName || "";
+    if (g[0] == "MemLoad" && byId[picks.MemUsed] && byId[picks.MemTotal]) sub = fmt(byId[picks.MemUsed]) + " of " + fmt(byId[picks.MemTotal]);
+    if (g[0] == "Battery" && byId[picks.PowerState]) sub = byId[picks.PowerState].text || sub;
+    html.push('<div class="card"><h2>' + esc(g[1]) + '</h2><div class="sub">' + esc(sub) + '</div>' +
+      '<svg class="gauge" viewBox="0 0 118 82"><path d="' + a.track + '" stroke="#262b35" stroke-width="9" fill="none" stroke-linecap="round"/>' +
+      (a.value ? '<path d="' + a.value + '" stroke="' + fc[1] + '" stroke-width="9" fill="none" stroke-linecap="round"/>' : "") +
+      '<text x="59" y="60" text-anchor="middle" class="num">' + esc(p[0]) + '</text><text x="59" y="76" text-anchor="middle" class="unit">' + esc(p[1]) + '</text></svg></div>');
+  });
+  PAIRS.forEach(function (q) {
+    var a = byId[picks[q[1]]], b = byId[picks[q[2]]];
+    if (!a && !b) return;
+    var m = a || b;
+    html.push('<div class="card"><h2>' + q[0] + '</h2><div class="big">' + esc(split(m.type, m.value)[0]) + '<small>' + esc(split(m.type, m.value)[1]) + '</small></div>' +
+      '<div class="sub">' + (a ? q[3] + " " + esc(fmt(a)) : "") + (a && b ? " · " : "") + (b ? q[4] + " " + esc(fmt(b)) : "") + '</div>' + spark(m.id, "#38bdf8") + '</div>');
+  });
+  var sys = [["Uptime", "Uptime"], ["Processes", "Processes"], ["Threads", "Threads"], ["PowerPlan", "Power plan"]];
+  var rows = sys.filter(function (x) { return byId[picks[x[0]]]; }).map(function (x) { return '<div class="sub">' + x[1] + ': <span style="color:var(--text)">' + esc(fmt(byId[picks[x[0]]])) + '</span></div>'; });
+  if (rows.length) html.push('<div class="card"><h2>System</h2>' + rows.join("") + '</div>');
+  $("tiles").innerHTML = html.join("");
+
+  // sensors, grouped by hardware
+  var f = $("sensFilter").value.toLowerCase(), out = [], lastHw = null;
+  d.sensors.forEach(function (s) {
+    var name = s.name + " " + (s.hwName || "");
+    if (f && name.toLowerCase().indexOf(f) < 0) return;
+    if (s.hwName != lastHw) { lastHw = s.hwName; out.push('<tr class="hw"><td colspan="4">' + esc(s.hwName || "Other") + '</td></tr>'); }
+    out.push('<tr><td>' + esc(s.name) + '</td><td class="num">' + esc(fmt(s)) + '</td><td class="num dim">' + (s.text == null ? esc(fmt(s, mins[s.id])) : "") +
+      '</td><td class="num dim">' + (s.text == null ? esc(fmt(s, maxs[s.id])) : "") + '</td></tr>');
+  });
+  $("sensBody").innerHTML = out.join("");
+
+  // processes
+  if (d.processes) {
+    $("procSection").style.display = "";
+    var cols = [["name", "Name"], ["pid", "PID"], ["cpu", "CPU"], ["mem", "Memory"], ["io", "I/O"], ["threads", "Threads"]];
+    $("procHead").innerHTML = cols.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] == "name" ? "" : ' class="num"') + '>' + c[1] + (procSort.key == c[0] ? (procSort.desc ? " ▾" : " ▴") : "") + '</th>'; }).join("");
+    var pf = $("procFilter").value.toLowerCase();
+    var list = d.processes.filter(function (p) { return !pf || p.name.toLowerCase().indexOf(pf) >= 0 || String(p.pid) == pf; });
+    list.sort(function (a, b) { var x = a[procSort.key], y = b[procSort.key]; var r = typeof x == "string" ? x.localeCompare(y) : x - y; return procSort.desc ? -r : r; });
+    $("procBody").innerHTML = list.slice(0, 60).map(function (p) {
+      var m = bytes(p.mem), io = bytes(p.io);
+      return '<tr><td>' + esc(p.name) + '</td><td class="num dim">' + p.pid + '</td><td class="num">' + p.cpu.toFixed(1) + ' %</td><td class="num">' + m[0] + " " + m[1] +
+        '</td><td class="num">' + (p.io > 0 ? io[0] + " " + io[1] + "/s" : "–") + '</td><td class="num dim">' + p.threads + '</td></tr>';
+    }).join("") + (list.length > 60 ? '<tr><td colspan="6" class="dim">' + (list.length - 60) + ' more (search to find them)</td></tr>' : "");
+  } else $("procSection").style.display = "none";
+}
+
+function poll() {
+  clearTimeout(timer);
+  if (document.hidden) return;
+  var x = new XMLHttpRequest();
+  x.open("GET", "/vitals.json", true);
+  x.timeout = 4000;
+  x.onload = function () {
+    try {
+      data = JSON.parse(x.responseText);
+      data.sensors.forEach(function (s) {
+        var h = hist[s.id] || (hist[s.id] = []);
+        h.push(s.value); if (h.length > KEEP) h.shift();
+        if (s.value != null) {
+          if (mins[s.id] === undefined || s.value < mins[s.id]) mins[s.id] = s.value;
+          if (maxs[s.id] === undefined || s.value > maxs[s.id]) maxs[s.id] = s.value;
+        }
+      });
+      $("dot").style.background = "var(--good)";
+      $("status").textContent = (data.lhm ? "Libre Hardware Monitor + Windows" : "Windows data") + " · read-only";
+      $("err").style.display = "none";
+      if (data.sensors.length) render();
+      else { $("status").textContent = "Waiting for the first readings…"; }
+    } catch (e) { fail("Vitals answered with something this page can't read."); }
+    timer = setTimeout(poll, 1000);
+  };
+  x.onerror = x.ontimeout = function () { fail("Can't reach Vitals on " + location.host + ". Is it still running with sharing on?"); timer = setTimeout(poll, 3000); };
+  x.send();
+}
+function fail(t) { $("dot").style.background = "var(--bad)"; $("status").textContent = "Not connected"; $("err").textContent = t; $("err").style.display = "block"; }
+
+document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });
+$("procHead").addEventListener("click", function (e) {
+  var k = e.target.getAttribute("data-k"); if (!k) return;
+  procSort = {key: k, desc: procSort.key == k ? !procSort.desc : k != "name"}; if (data) render();
+});
+$("procFilter").addEventListener("input", function () { if (data) render(); });
+$("sensFilter").addEventListener("input", function () { if (data) render(); });
+poll();
+</script>
+</body>
+</html>

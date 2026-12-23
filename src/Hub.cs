@@ -12,7 +12,8 @@ namespace Vitals
     {
         CpuLoad, CpuTemp, CpuPower, CpuClock, GpuLoad, GpuTemp, GpuPower, GpuMemLoad, GpuClock,
         MemLoad, MemUsed, MemTotal, NetDown, NetUp, DiskRead, DiskWrite, DiskActive, Uptime, Processes, Threads, Battery,
-        CpuCoresAvgClock, BusClock, GpuMemClock
+        CpuCoresAvgClock, BusClock, GpuMemClock, Handles, PowerPlan, BatteryTime, PowerState, Commit, CommitLimit, Cached, Kernel,
+        BatteryWear, BatteryRate, BatteryVoltage, BatteryDesigned, BatteryFull
     }
 
     sealed class Hub : IDisposable
@@ -20,6 +21,16 @@ namespace Vitals
         public readonly Config Cfg;
         public readonly LhmClient Lhm = new LhmClient();
         WinCollector win;
+        public readonly RemoteClient Remote;           // set when this window watches another PC
+        public bool IsRemote { get { return Remote != null; } }
+        public List<Proc> RemoteProcs { get; private set; }
+        public Server Share;                           // optional sharing of this PC's data (local windows only)
+        ProcSampler shareProcs;
+
+        /// <summary>Whether the main data source answers: Libre Hardware Monitor here, or the other PC.</summary>
+        public bool SourceConnected { get { return IsRemote ? Remote.Connected : Cfg.lhmEnabled && Lhm.Connected; } }
+        public string SourceError { get { return IsRemote ? Remote.Error : Lhm.Error; } }
+        public string MachineName { get { return IsRemote ? (Remote.MachineName ?? Remote.Host) : Environment.MachineName; } }
 
         // timeline: History slot i of every sensor belongs to Times[i]
         public int Capacity { get; private set; }
@@ -32,6 +43,7 @@ namespace Vitals
         public readonly List<Sensor> Sensors = new List<Sensor>();
         readonly Dictionary<Role, List<Sensor>> candidates = new Dictionary<Role, List<Sensor>>();
         public readonly List<Sensor> Fans = new List<Sensor>(), Cores = new List<Sensor>(), StorageTemps = new List<Sensor>(), Drives = new List<Sensor>(), CoreClocks = new List<Sensor>();
+        public readonly List<string> StorageHw = new List<string>(), NicHw = new List<string>();   // LHM drive and network adapter ids
         public int Version { get; private set; }    // goes up when sensors are added
         public long Rounds { get; private set; }
 
@@ -42,9 +54,13 @@ namespace Vitals
         readonly AutoResetEvent wake = new AutoResetEvent(false);
         Control ui;
 
-        public Hub(Config cfg)
+        public Hub(Config cfg) : this(cfg, null, null, null) { }
+
+        /// <summary>remoteHost set: watch that PC (its Vitals or its Libre Hardware Monitor) instead of this one.</summary>
+        public Hub(Config cfg, string remoteHost, string user, string password)
         {
             Cfg = cfg;
+            if (!string.IsNullOrEmpty(remoteHost)) Remote = new RemoteClient { Host = remoteHost, User = user ?? "", Password = password ?? "" };
             ApplyLhmSettings();
             Resize();
         }
@@ -86,6 +102,15 @@ namespace Vitals
 
         public Sensor Get(string id) { Sensor s; return id != null && byId.TryGetValue(id, out s) ? s : null; }
 
+        /// <summary>An LHM sensor of one piece of hardware by type and name (first match), or null.</summary>
+        public Sensor Find(string hardwareId, SensorType type, params string[] names)
+        {
+            foreach (var n in names)
+                foreach (var s in Sensors)
+                    if (s.HardwareId == hardwareId && s.Type == type && string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase)) return s;
+            return null;
+        }
+
         // ---- polling ----
 
         public void Start(Control uiControl)
@@ -98,27 +123,49 @@ namespace Vitals
             worker.Start();
         }
 
-        public void PollNow() { Lhm.RetryNow(); wake.Set(); }
+        public void PollNow() { Lhm.RetryNow(); if (Remote != null) Remote.RetryNow(); wake.Set(); }
 
         void Loop()
         {
-            try { win = new WinCollector(); } catch { }
+            if (!IsRemote) try { win = new WinCollector(); } catch { }
             while (!stopping)
             {
                 var sw = Stopwatch.StartNew();
                 var list = new List<Reading>(256);
-                if (Cfg.lhmEnabled) { try { Lhm.Collect(list); } catch { } }
-                if (win != null) { try { win.Collect(list); } catch { } }
+                List<Proc> procs = null;
+                if (IsRemote)
+                {
+                    try { Remote.Collect(list); } catch { }
+                    procs = Remote.Processes;
+                }
+                else
+                {
+                    if (Cfg.lhmEnabled) { try { Lhm.Collect(list); } catch { } }
+                    if (win != null) { try { win.Collect(list); } catch { } }
+                    var share = Share;
+                    if (share != null && share.Wanted)     // someone is reading: build what they get (only then)
+                    {
+                        try
+                        {
+                            if (shareProcs == null) { shareProcs = new ProcSampler(); shareProcs.Sample(); }
+                            shareProcs.Sample();
+                            share.Json = RemoteClient.WriteVitals(Environment.MachineName, Lhm.Connected, list, new List<Proc>(shareProcs.List), sharePicks);
+                        }
+                        catch { }
+                    }
+                    else if (shareProcs != null) { shareProcs.Dispose(); shareProcs = null; }
+                }
                 double t = Now;
                 var c = ui;
                 if (c != null && c.IsHandleCreated && !stopping)
                 {
-                    try { c.BeginInvoke(new Action(() => Apply(list, t))); } catch { }
+                    try { c.BeginInvoke(new Action(() => { RemoteProcs = procs; Apply(list, t); })); } catch { }
                 }
                 int wait = Math.Max(50, Cfg.intervalMs - (int)sw.ElapsedMilliseconds);
                 wake.WaitOne(wait);
             }
             if (win != null) win.Dispose();
+            if (shareProcs != null) shareProcs.Dispose();
         }
 
         /// <summary>Takes one round of readings into the model (UI thread). Public so tests can feed made-up data.</summary>
@@ -143,7 +190,7 @@ namespace Vitals
                     Sensors.Add(s);
                     added = true;
                 }
-                s.Name = r.Name; s.HardwareId = r.HardwareId; s.HardwareName = r.HardwareName; s.Group = r.Group;
+                s.Name = r.Name; s.HardwareId = r.HardwareId; s.HardwareName = r.HardwareName; s.Group = r.Group; s.Text = r.Text;
                 if (s.Live) continue;    // same id twice in one round: keep the first
                 s.Live = true;
                 float v = r.Value;
@@ -160,6 +207,7 @@ namespace Vitals
             foreach (var s in Sensors)
                 if (!s.Live) { s.Value = float.NaN; s.Hist[Head] = float.NaN; }
             if (added) Rebuild();
+            if (Share != null && Share.Wanted) sharePicks = PicksJson();
             var h = Updated;
             if (h != null) h(this, EventArgs.Empty);
         }
@@ -184,7 +232,7 @@ namespace Vitals
             Cand(Role.CpuTemp, L(HardwareKind.Cpu, SensorType.Temperature, "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Core (Tctl)", "Package", "Core Max", "Core Average", "CPU Cores", "*"),
                  L(HardwareKind.SuperIO, SensorType.Temperature, "CPU", "CPU Core"), WAll("thermal/"));
             Cand(Role.CpuPower, L(HardwareKind.Cpu, SensorType.Power, "Package", "CPU Package", "CPU Cores", "*"));
-            Cand(Role.CpuClock, W("cpu/clock"), L(HardwareKind.Cpu, SensorType.Clock, "Cores (Average Effective)", "Cores (Average)", "CPU Core #1", "Core #1"));
+            Cand(Role.CpuClock, W("cpu/clock"), L(HardwareKind.Cpu, SensorType.Clock, "Cores (Average Effective)", "Cores (Average)", "CPU Core #1", "Core #1", "P-Core #1"));
             Cand(Role.GpuLoad, Gpu(SensorType.Load, "GPU Core", "D3D 3D", "GPU", "*"), W("gpu/load"));
             Cand(Role.GpuTemp, Gpu(SensorType.Temperature, "GPU Core", "GPU Hot Spot", "*"));
             Cand(Role.GpuPower, Gpu(SensorType.Power, "GPU Package", "GPU Power", "GPU Core", "*"));
@@ -194,12 +242,25 @@ namespace Vitals
             Cand(Role.CpuCoresAvgClock, L(HardwareKind.Cpu, SensorType.Clock, "Cores (Average Effective)", "Cores (Average)", "CPU Cores"));
             Cand(Role.BusClock, L(HardwareKind.Cpu, SensorType.Clock, "Bus Speed"));
             Cand(Role.MemLoad, W("mem/load"), L(HardwareKind.Memory, SensorType.Load, "Memory").FindAll(x => !x.HardwareId.StartsWith("/vram")));
-            Cand(Role.MemUsed, W("mem/used"));
+            Cand(Role.MemUsed, W("mem/used"), L(HardwareKind.Memory, SensorType.Data, "Memory Used").FindAll(x => !x.HardwareId.StartsWith("/vram")));
             Cand(Role.MemTotal, W("mem/total"));
-            Cand(Role.NetDown, W("net/down"));
-            Cand(Role.NetUp, W("net/up"));
-            Cand(Role.DiskRead, W("disk/read"));
-            Cand(Role.DiskWrite, W("disk/write"));
+            Cand(Role.NetDown, W("net/down"), A("net/down"));
+            Cand(Role.NetUp, W("net/up"), A("net/up"));
+            Cand(Role.DiskRead, W("disk/read"), A("disk/read"));
+            Cand(Role.DiskWrite, W("disk/write"), A("disk/write"));
+            Cand(Role.Handles, W("sys/handles"));
+            Cand(Role.PowerPlan, W("sys/powerplan"));
+            Cand(Role.BatteryTime, W("sys/batterytime"));
+            Cand(Role.PowerState, W("sys/power"));
+            Cand(Role.Commit, W("mem/commit"));
+            Cand(Role.CommitLimit, W("mem/commitlimit"));
+            Cand(Role.Cached, W("mem/cached"));
+            Cand(Role.Kernel, W("mem/kernel"));
+            Cand(Role.BatteryWear, L(HardwareKind.Battery, SensorType.Level, "Degradation Level"));
+            Cand(Role.BatteryRate, L(HardwareKind.Battery, SensorType.Power, "Charge/Discharge Rate", "Charge Rate", "Discharge Rate"));
+            Cand(Role.BatteryVoltage, L(HardwareKind.Battery, SensorType.Voltage, "Voltage"));
+            Cand(Role.BatteryDesigned, L(HardwareKind.Battery, SensorType.Energy, "Designed Capacity"));
+            Cand(Role.BatteryFull, L(HardwareKind.Battery, SensorType.Energy, "Fully-Charged Capacity", "Full Charged Capacity"));
             Cand(Role.DiskActive, W("disk/active"));
             Cand(Role.Uptime, W("sys/uptime"));
             Cand(Role.Processes, W("sys/processes"));
@@ -217,6 +278,13 @@ namespace Vitals
             foreach (var s in Sensors)
                 if (s.Source == "lhm" && s.Kind == HardwareKind.Storage && s.Type == SensorType.Temperature && seenHw.Add(s.HardwareId)) StorageTemps.Add(s);
             foreach (var s in Sensors) if (s.Id.StartsWith("win:drive/") && s.Id.EndsWith("/used")) Drives.Add(s);
+            StorageHw.Clear(); NicHw.Clear();
+            foreach (var s in Sensors)
+            {
+                if (s.Source != "lhm" || s.Id.StartsWith("all:")) continue;
+                if (s.Kind == HardwareKind.Storage && !StorageHw.Contains(s.HardwareId)) StorageHw.Add(s.HardwareId);
+                if (s.Kind == HardwareKind.Network && s.Type == SensorType.Throughput && !NicHw.Contains(s.HardwareId)) NicHw.Add(s.HardwareId);
+            }
             Version++;
         }
 
@@ -236,6 +304,8 @@ namespace Vitals
         }
 
         List<Sensor> W(string id) { var l = new List<Sensor>(); var s = Get("win:" + id); if (s != null) l.Add(s); return l; }
+
+        List<Sensor> A(string id) { var l = new List<Sensor>(); var s = Get("all:" + id); if (s != null) l.Add(s); return l; }
 
         List<Sensor> WAll(string prefix)
         {
@@ -271,6 +341,22 @@ namespace Vitals
             return l;
         }
 
+        volatile string sharePicks;
+
+        /// <summary>{"CpuLoad":"win:cpu/total",…}: what the web page shows in its gauges.</summary>
+        public string PicksJson()
+        {
+            var sb = new System.Text.StringBuilder("{");
+            foreach (Role r in Enum.GetValues(typeof(Role)))
+            {
+                var s = Pick(r);
+                if (s == null) continue;
+                if (sb.Length > 1) sb.Append(',');
+                sb.Append(Json.Write(r.ToString())).Append(':').Append(Json.Write(s.Id));
+            }
+            return sb.Append('}').ToString();
+        }
+
         /// <summary>The sensor that fills a dashboard spot: the first candidate with a value now (or the first one at all).</summary>
         public Sensor Pick(Role r)
         {
@@ -282,6 +368,7 @@ namespace Vitals
 
         public void Dispose()
         {
+            if (Share != null) Share.Dispose();
             stopping = true;
             ui = null;
             wake.Set();

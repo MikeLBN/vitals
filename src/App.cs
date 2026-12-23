@@ -13,8 +13,17 @@ namespace Vitals
         static int Main(string[] args)
         {
             bool afterUpdate = Array.IndexOf(args, "--after-update") >= 0;
+            var cl = CommandLine.Parse(args);
+            if (cl.Help || cl.Error != null)
+            {
+                Application.EnableVisualStyles();
+                MessageBox.Show((cl.Error != null ? cl.Error + "\r\n\r\n" : "") + CommandLine.HelpText, "Vitals command-line options", MessageBoxButtons.OK, cl.Error != null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                return cl.Error != null ? 1 : 0;
+            }
+            if (cl.Host != null) Config.Profile = RemoteClient.ProfileName(cl.Host);
             bool created;
-            var mutex = new Mutex(true, @"Local\Vitals.Instance", out created);
+            // one window per watched PC: a second shortcut for the same PC brings the open window forward
+            var mutex = new Mutex(true, @"Local\Vitals.Instance" + (Config.Profile == null ? "" : "." + Config.Profile), out created);
             if (!created)
             {
                 // the old version is closing after an update: wait for it; otherwise bring the open window forward
@@ -22,7 +31,7 @@ namespace Vitals
                 if (afterUpdate) { try { got = mutex.WaitOne(15000); } catch (AbandonedMutexException) { got = true; } }
                 if (!got)
                 {
-                    BringOtherToFront();
+                    BringOtherToFront(cl.Host);
                     return 0;
                 }
             }
@@ -37,9 +46,9 @@ namespace Vitals
 
                 var cfg = Config.Load(Config.FilePath);
                 Units.Fahrenheit = cfg.fahrenheit;
-                using (var hub = new Hub(cfg))
+                using (var hub = new Hub(cfg, cl.Host, cl.User, cl.Password))
                 {
-                    var form = new MainForm(hub);
+                    var form = new MainForm(hub, cl.Name);
                     form.HandleCreated += delegate { hub.Start(form); };
                     Application.Run(form);
                 }
@@ -51,12 +60,16 @@ namespace Vitals
             return 0;
         }
 
-        static void BringOtherToFront()
+        static void BringOtherToFront(string host)
         {
             var me = Process.GetCurrentProcess();
             foreach (var p in Process.GetProcessesByName(me.ProcessName))
             {
                 if (p.Id == me.Id || p.MainWindowHandle == IntPtr.Zero) continue;
+                // the window for the same PC: remote windows have "(address)" at the end of the title
+                string t = p.MainWindowTitle ?? "";
+                bool remote = t.EndsWith(")");
+                if (host == null ? remote : !t.EndsWith("(" + host + ")", StringComparison.OrdinalIgnoreCase)) continue;
                 if (Native.IsIconic(p.MainWindowHandle)) Native.ShowWindow(p.MainWindowHandle, 9);
                 Native.SetForegroundWindow(p.MainWindowHandle);
                 break;

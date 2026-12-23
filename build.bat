@@ -20,13 +20,13 @@ set VERFILE=%TEMP%\vitals_version.cs
 >> "%VERFILE%" echo [assembly: System.Reflection.AssemblyFileVersion("%VITALS_VERSION%.0")]
 >> "%VERFILE%" echo namespace Vitals { static class BuildInfo { public const string Version = "%VITALS_VERSION%"; public const string Commit = "%VITALS_COMMIT%"; public const string Repo = "%VITALS_REPO%"; } }
 
-"%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /out:Vitals.exe /win32icon:src\Vitals.ico /win32manifest:src\app.manifest %REFS% src\*.cs "%VERFILE%" || goto :fail
+"%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /out:Vitals.exe /win32icon:src\Vitals.ico /win32manifest:src\app.manifest /resource:src\web.html,web.html %REFS% src\*.cs "%VERFILE%" || goto :fail
 echo Built Vitals.exe %VITALS_VERSION%
 if /i not "%~1"=="test" exit /b 0
 
 if not exist tests\bin mkdir tests\bin
 xcopy /y /q /s /i tests\data tests\bin\data >nul
-"%CSC%" /nologo /target:exe /platform:anycpu /out:tests\bin\Tests.exe /main:Vitals.TestMain /win32manifest:src\app.manifest %REFS% src\*.cs tests\*.cs "%VERFILE%" || goto :fail
+"%CSC%" /nologo /target:exe /platform:anycpu /out:tests\bin\Tests.exe /main:Vitals.TestMain /win32manifest:src\app.manifest /resource:src\web.html,web.html %REFS% src\*.cs tests\*.cs "%VERFILE%" || goto :fail
 tests\bin\Tests.exe || goto :fail
 exit /b 0
 

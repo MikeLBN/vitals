@@ -11,6 +11,8 @@ namespace Vitals
     sealed class LhmClient
     {
         public string BaseUrl = "http://localhost:8085";
+        public bool Discover = true;           // also look at 127.0.0.1 and this PC's own addresses (off when watching another PC)
+        public string MachineName { get; private set; }
         public string User = "", Password = "";
         public bool Connected { get; private set; }
         public string Error { get; private set; }
@@ -49,6 +51,7 @@ namespace Vitals
             var l = new List<string>();
             string conf = DataUrl;
             l.Add(conf);
+            if (!Discover) return l;
             int port = 8085; string path = "/data.json";
             Uri u;
             if (Uri.TryCreate(conf, UriKind.Absolute, out u)) { port = u.Port; path = u.AbsolutePath; }
@@ -126,7 +129,7 @@ namespace Vitals
             try
             {
                 string json = Fetch(url, timeoutMs);
-                Parse(json, into);
+                MachineName = Parse(json, into);
                 SensorCount = into.Count - before;
                 if (SensorCount == 0)
                 {
@@ -204,11 +207,22 @@ namespace Vitals
         // type group: { "Text":"Temperatures", "Children":[ sensor… ] }   (sub-hardware such as a Super I/O chip can sit under a hardware node)
         // sensor: { "Text":"Core (Tctl/Tdie)", "SensorId":"/amdcpu/0/temperature/2", "Type":"Temperature", "Value":"45.3 °C", "RawValue":45.25, … }
 
-        public static void Parse(string json, List<Reading> into)
+        /// <summary>Adds the sensors in a data.json to the list; returns the computer's name.</summary>
+        public static string Parse(string json, List<Reading> into)
         {
             var root = Json.Parse(json) as Dictionary<string, object>;
             if (root == null || !root.ContainsKey("Children")) throw new FormatException("No sensor tree");
             Walk(root, 0, null, null, null, HardwareKind.Other, into);
+            var kids = Kids(root);
+            var pc = kids != null && kids.Count > 0 ? kids[0] as Dictionary<string, object> : null;
+            return pc != null ? Json.Str(pc, "Text") : null;
+        }
+
+        /// <summary>A plain GET (used for another PC's Vitals too).</summary>
+        public static string Get(string url, int timeoutMs, string user, string password)
+        {
+            var c = new LhmClient { User = user ?? "", Password = password ?? "" };
+            return c.Fetch(url, timeoutMs);
         }
 
         static List<object> Kids(Dictionary<string, object> n)

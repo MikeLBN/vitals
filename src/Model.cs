@@ -19,6 +19,7 @@ namespace Vitals
         public HardwareKind Kind;
         public SensorType Type;
         public float Value;
+        public string Text;      // for readings that are words (power plan, plugged in …)
         public string Source;    // "lhm" or "win"
     }
 
@@ -29,6 +30,7 @@ namespace Vitals
         public HardwareKind Kind;
         public SensorType Type;
         public float Value = float.NaN, Min = float.NaN, Max = float.NaN;
+        public string Text;
         public double Sum; public int Samples;
         public float[] Hist;
         public int Order;
@@ -75,6 +77,8 @@ namespace Vitals
             if (t == SensorType.Temperature && Fahrenheit && !float.IsNaN(v)) return v * 9f / 5f + 32f;
             return v;
         }
+
+        public static string Format(Sensor s) { return s == null ? "–" : s.Text ?? Format(s.Type, s.Value); }
 
         public static string Format(SensorType t, float v)
         {

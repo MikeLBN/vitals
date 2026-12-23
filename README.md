@@ -7,15 +7,52 @@ built on the data **Libre Hardware Monitor** provides plus what **Windows** itse
 
 ## What it shows
 
-- **Dashboard**
-  - Gauges for CPU load, CPU temperature, GPU load, GPU temperature and memory, plus GPU memory, CPU power and GPU power when your hardware reports them (as many as fit the window).
-  - History charts: processor (load + temperature), graphics (load + temperature), network (download + upload), disks (read + write), memory and power. Hover a chart to read any moment.
-  - Load bars for every logical processor, fans with their speed, drives with free space and drive temperatures, and a system card (uptime, processes, threads, disk active time, battery, power, GPU clock).
-  - Your pinned sensors, each with its value and a small chart.
+- **Dashboard** of live tiles in three sizes: small, wide and big.
+  - **Gauges**: CPU load, temperature, clock and power; GPU load, temperature, power and memory; memory; disk activity; battery.
+  - **Charts**: processor, graphics, network, disks, memory, power and clock speeds. Hover a chart to read any moment.
+  - **Cards**: load per logical processor, clock per core (with the bus clock), fans, drive space, drive health (temperature, life left, data written, hours on), each network adapter's speed, memory details (in use, committed, cached, kernel), battery (charge, time left, charge rate, wear, capacity, voltage) and system (uptime, processes, threads, handles, power plan).
+  - Any sensor you pin from the Sensors page.
+  - Hover a tile for a moment and it opens up with more: lowest, average and highest, related readings and a bigger chart.
+  - **Customize**: drag a tile to move it. Right-click a tile to make it **Small**, **Wide** or **Big**, or **Remove tile**. Right-click anywhere and choose **Add tile** for anything you removed. **Reset dashboard layout** is in the same menu and in Settings.
+  - A tile only shows when your PC reports that reading. A laptop with only integrated graphics gets GPU load, power and clock, but no GPU temperature gauge.
 - **Sensors**: every sensor from Libre Hardware Monitor and Windows, grouped by hardware, with value, min, max and a small chart. Search, collapse groups, reset min / max. Click a sensor for its history chart, lowest / average / highest, and a histogram of the time it spent at each value. Pin any sensor to the dashboard.
+- **Processes**, like a small Task Manager: name, PID, CPU, memory (private working set), disk I/O and threads. Click a column to sort, type to search. Right-click a process (or use the buttons) for **End task**, **End process tree**, **Set priority**, **Open file location** and **Copy name**; the Delete key ends the selected one. The list refreshes only while the page is open. Network use per process isn't shown: Windows only gives it through a much heavier event trace.
 - **Time range** in the top bar: 1 min, 5 min, 15 min or 1 h (up to the history you keep).
 
 Click any gauge or chart to open its sensor in Sensors.
+
+## Watching other PCs
+
+Make a shortcut to `Vitals.exe` with the other PC's address:
+
+1. Right-click `Vitals.exe` › **Show more options** › **Create shortcut**.
+2. Right-click the new shortcut › **Properties** › **Shortcut** tab.
+3. In **Target**, after the closing quote, add a space and `--host` with the PC's name or IP, for example `"C:\Tools\Vitals\Vitals.exe" --host 192.168.1.20`.
+4. Click **OK** and rename the shortcut, for example `Vitals - Office PC`.
+
+On the other PC, either turn on **Settings › Share this PC's data** in its Vitals (then you also get its Processes page, read-only), or run its Libre Hardware Monitor with **Options › Remote Web Server › Run** (then you get what Libre Hardware Monitor reads; no Windows counters from your own PC are mixed in).
+
+| Option | What it does |
+|---|---|
+| `--host ADDRESS` | Watch another PC. Name or IP, with `:port` when it isn't the default (Vitals 8086, Libre Hardware Monitor 8085): `pc`, `192.168.1.20`, `pc:9000`. Vitals asks that PC's Vitals first, then its Libre Hardware Monitor. |
+| `--user NAME`, `--password TEXT` | Sign-in for that PC's Libre Hardware Monitor, if its Authentication is on. |
+| `--name TEXT` | Your name for that PC in the window title. Otherwise the title shows the PC's own name, for example `Vitals · OFFICE-PC (192.168.1.20)`. |
+| `--help` | Shows this list. |
+
+Each watched PC gets its own window and its own settings file next to the exe (`Vitals.192.168.1.20.settings.json`), so its tiles and window position are kept apart. Several windows can run at once; starting the same shortcut again brings its window to the front.
+
+## Sharing this PC (optional, off by default)
+
+**Settings › Share this PC's data › Share on the network** makes Vitals answer on port 8086 (changeable):
+
+- Other PCs' Vitals can watch this one with `--host`.
+- Any browser on your network can open `http://<this PC's address>:8086` for a live web dashboard: gauges, network and disk speeds, a sortable process list and every sensor with its lowest and highest values. It pauses while the browser tab is hidden.
+
+Sharing is **read-only**: nothing can be ended or changed from another PC or the web page. Remote control (ending processes, priority) could come later, behind a password. Vitals doesn't need administrator rights to share; it builds the shared data only while something is reading it.
+
+**Windows Firewall**: when you turn sharing on, Windows Security may ask about Vitals. Tick **Private networks**, leave **Public networks** unticked, and click **Allow access** (Windows asks for administrator approval for that click). If you clicked Cancel: Start › type `Allow an app through Windows Firewall` › open it › **Change settings** › find Vitals › tick **Private** › **OK**. If your network is set to Public, set it to Private: Settings › Network & internet › Wi-Fi or Ethernet › your network › **Network profile type** › **Private network**.
+
+![Web dashboard](../../blob/previews/web-dashboard.png?raw=true)
 
 ## Where the data comes from
 
@@ -23,7 +60,8 @@ Click any gauge or chart to open its sensor in Sensors.
 |---|---|
 | Temperatures, fans, power, voltages, clocks, GPU details, drive health | Libre Hardware Monitor's **Remote Web Server** (`http://localhost:8085/data.json`). Libre Hardware Monitor 0.9.x no longer has a WMI provider, so the web server is how it shares its sensors. |
 | CPU load (total and per logical processor, same as Task Manager), effective clock, disk read / write / active time, network download / upload, GPU engine load and dedicated GPU memory, ACPI thermal zones, processes, threads | Windows performance counters (PDH, by their English names so they work on any Windows language) |
-| Memory, drive space, uptime, battery | Windows APIs |
+| Memory (in use, committed, cached, kernel), handles, power plan, drive space, uptime, battery | Windows APIs |
+| Processes: CPU, memory, I/O, threads | One `NtQuerySystemInformation` call per refresh, no process is opened to read them |
 
 Without Libre Hardware Monitor, Vitals still shows everything Windows provides.
 
@@ -62,6 +100,8 @@ Without a token, **Check for updates** opens the releases page in your browser.
 - One background thread reads all sensors once per refresh (1 s by default); the window draws only when values change and not at all while minimized.
 - When Libre Hardware Monitor isn't running, Vitals tries it again only every 5 seconds.
 - Drive space is read every 10 seconds.
+- The Processes page reads processes only while it's open. Sharing builds its data only while another PC or a browser is reading.
+- A tile's opening animation runs a timer only while it moves.
 - Every build on GitHub Actions starts Vitals for 30 seconds and writes its memory and CPU use in the build log.
 
 ## Build
@@ -71,10 +111,11 @@ GitHub Actions builds, tests and publishes each release (`v1.0.N`). To build by 
 ## Dependencies
 
 - .NET Framework 4.8 (part of Windows 10 and 11): Windows Forms, System.Drawing (GDI+), System.Security (DPAPI, for the stored password and token), System.IO.Compression (updates)
-- Windows APIs: PDH (performance counters), kernel32 (memory, uptime, battery), dwmapi (dark title bar), uxtheme, user32
+- Windows APIs: PDH (performance counters), kernel32 (memory, uptime, battery, processes), psapi (handles, cache), powrprof (power plan), ntdll (process list), File Explorer (open file location), dwmapi (dark title bar), uxtheme, user32
+- Sharing: a plain TCP listener from the .NET Framework (no IIS, no URL reservation); the web page is plain HTML and JavaScript inside the exe, with no libraries
 - Libre Hardware Monitor (separate program, optional, MPL 2.0, https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), read over its Remote Web Server. No code of it is included.
-- Build and tests: Windows' `csc.exe`, GitHub Actions (`actions/checkout`, `actions/upload-artifact`), the GitHub CLI for releases
+- Build and tests: Windows' `csc.exe`, GitHub Actions (`actions/checkout`, `actions/upload-artifact`), the GitHub CLI for releases, Microsoft Edge (headless) for the web dashboard picture
 
 ## Disclaimer
 
-Vitals was made by Claude (Anthropic's AI), directed by MikeLBN. It is provided as-is, without guarantees of any kind, express or implied, and without liability for any damage, data loss or other harm from using it. It only reads sensors; it never changes fan speeds, clocks or any other hardware setting.
+Vitals was made by Claude (Anthropic's AI), directed by MikeLBN. It is provided as-is, without guarantees of any kind, express or implied, and without liability for any damage, data loss or other harm from using it. It reads sensors and never changes fan speeds, clocks or any other hardware setting. The Processes page can end processes and change their priority when you click those commands; ending the wrong process can lose unsaved work.

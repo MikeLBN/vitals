@@ -28,6 +28,45 @@ namespace Vitals
         public static extern ulong GetTickCount64();
 
         [StructLayout(LayoutKind.Sequential)]
+        public struct PERFORMANCE_INFORMATION
+        {
+            public uint cb;
+            public UIntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+            public uint HandleCount, ProcessCount, ThreadCount;
+        }
+
+        [DllImport("psapi.dll", SetLastError = true)]
+        static extern bool GetPerformanceInfo(out PERFORMANCE_INFORMATION pi, uint size);
+
+        public static bool Performance(out PERFORMANCE_INFORMATION pi)
+        {
+            try { return GetPerformanceInfo(out pi, (uint)Marshal.SizeOf(typeof(PERFORMANCE_INFORMATION))); }
+            catch { pi = new PERFORMANCE_INFORMATION(); return false; }
+        }
+
+        [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr guid);
+        [DllImport("powrprof.dll")] static extern uint PowerReadFriendlyName(IntPtr root, IntPtr scheme, IntPtr sub, IntPtr setting, IntPtr buffer, ref uint size);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+
+        /// <summary>The active power plan's name ("Balanced"), or null.</summary>
+        public static string PowerPlan()
+        {
+            IntPtr g = IntPtr.Zero;
+            try
+            {
+                if (PowerGetActiveScheme(IntPtr.Zero, out g) != 0) return null;
+                uint size = 0;
+                PowerReadFriendlyName(IntPtr.Zero, g, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size);
+                if (size == 0) return null;
+                IntPtr b = Marshal.AllocHGlobal((int)size);
+                try { return PowerReadFriendlyName(IntPtr.Zero, g, IntPtr.Zero, IntPtr.Zero, b, ref size) == 0 ? Marshal.PtrToStringUni(b) : null; }
+                finally { Marshal.FreeHGlobal(b); }
+            }
+            catch { return null; }
+            finally { if (g != IntPtr.Zero) LocalFree(g); }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         public struct SYSTEM_POWER_STATUS
         {
             public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;

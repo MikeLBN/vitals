@@ -16,7 +16,8 @@ namespace Vitals
         float baseMhz;
         public string CpuName = "Processor";
         readonly List<KeyValuePair<string, double>> arr = new List<KeyValuePair<string, double>>();
-        DateTime nextDrives = DateTime.MinValue;
+        DateTime nextDrives = DateTime.MinValue, nextPlan = DateTime.MinValue;
+        string plan;
         readonly List<Reading> drives = new List<Reading>();
 
         const string Group = "Windows";
@@ -144,9 +145,31 @@ namespace Vitals
 
             into.Add(R("sys/uptime", "Uptime", SYS, sysHw, HardwareKind.Windows, SensorType.TimeSpan, Native.GetTickCount64() / 1000.0));
 
+            Native.PERFORMANCE_INFORMATION pi;
+            if (Native.Performance(out pi))
+            {
+                double page = (double)pi.PageSize.ToUInt64();
+                into.Add(R("sys/handles", "Handles", SYS, sysHw, HardwareKind.Windows, SensorType.Count, pi.HandleCount));
+                into.Add(R("mem/cached", "Cached", MEM, memHw, HardwareKind.Memory, SensorType.Bytes, pi.SystemCache.ToUInt64() * page));
+                into.Add(R("mem/kernel", "Kernel memory", MEM, memHw, HardwareKind.Memory, SensorType.Bytes, pi.KernelTotal.ToUInt64() * page));
+            }
+
+            if (DateTime.UtcNow >= nextPlan) { nextPlan = DateTime.UtcNow.AddSeconds(10); plan = Native.PowerPlan(); }
+            if (plan != null) { var pr = R("sys/powerplan", "Power plan", SYS, sysHw, HardwareKind.Windows, SensorType.Other, float.NaN); pr.Text = plan; into.Add(pr); }
+
             Native.SYSTEM_POWER_STATUS ps;
-            if (Native.GetSystemPowerStatus(out ps) && ps.BatteryFlag != 128 && ps.BatteryFlag != 255 && ps.BatteryLifePercent <= 100)
-                into.Add(R("sys/battery", "Battery", SYS, sysHw, HardwareKind.Battery, SensorType.Level, ps.BatteryLifePercent));
+            if (Native.GetSystemPowerStatus(out ps))
+            {
+                bool hasBattery = ps.BatteryFlag != 128 && ps.BatteryFlag != 255 && ps.BatteryLifePercent <= 100;
+                if (hasBattery)
+                {
+                    into.Add(R("sys/battery", "Battery", SYS, sysHw, HardwareKind.Battery, SensorType.Level, ps.BatteryLifePercent));
+                    if (ps.BatteryLifeTime > 0 && ps.ACLineStatus != 1) into.Add(R("sys/batterytime", "Battery time left", SYS, sysHw, HardwareKind.Battery, SensorType.TimeSpan, ps.BatteryLifeTime));
+                    var st = R("sys/power", "Power", SYS, sysHw, HardwareKind.Battery, SensorType.Other, float.NaN);
+                    st.Text = ps.ACLineStatus == 1 ? ((ps.BatteryFlag & 8) != 0 ? "Plugged in, charging" : "Plugged in") : "On battery";
+                    into.Add(st);
+                }
+            }
 
             if (DateTime.UtcNow >= nextDrives)      // drive space changes slowly: every 10 s is plenty
             {

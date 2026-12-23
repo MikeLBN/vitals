@@ -85,9 +85,11 @@ jobs:
         shell: cmd
         run: tests\bin\Tests.exe --live-lhm http://localhost:8085
 
-      - name: Run Vitals.exe for 30 seconds and measure what it uses
+      - name: Run Vitals.exe for 30 seconds with sharing on, read it from a browser and from a second window
         shell: pwsh
         run: |
+          # portable settings next to the exe: turn sharing on
+          Set-Content Vitals.settings.json '{"shareEnabled":true,"sharePort":8086,"autoUpdateCheck":false}' -Encoding UTF8
           $p = Start-Process .\Vitals.exe -PassThru
           Start-Sleep 12
           $p.Refresh(); $cpu0 = $p.TotalProcessorTime
@@ -97,11 +99,41 @@ jobs:
           $cpu = ($p.TotalProcessorTime - $cpu0).TotalSeconds / 20 * 100
           Write-Host ("Vitals: {0:N1} MB working set, {1:N1} MB private, {2:N2}% of one CPU core while showing the dashboard" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $cpu)
           if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw "no window" }
+
+          # the shared data and the web page
+          $json = $null
+          for ($i = 0; $i -lt 10; $i++) {
+            $json = (Invoke-WebRequest http://127.0.0.1:8086/vitals.json -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json
+            if ($json.sensors.Count -gt 0 -and $json.processes.Count -gt 0) { break }
+            Start-Sleep 1
+          }
+          Write-Host "vitals.json: $($json.sensors.Count) readings, $($json.processes.Count) processes, machine $($json.machine)"
+          if ($json.sensors.Count -eq 0) { throw "sharing sent no readings" }
+          $page = (Invoke-WebRequest http://127.0.0.1:8086/ -UseBasicParsing).Content
+          if ($page -notmatch '<title>Vitals</title>') { throw "no web page" }
+          New-Item -ItemType Directory -Force previews | Out-Null
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if (Test-Path $edge) {
+            & $edge --headless=new --disable-gpu --hide-scrollbars --window-size=1440,1300 --virtual-time-budget=6000 --screenshot="$PWD\previews\web-dashboard.png" http://127.0.0.1:8086/ 2>$null
+            Start-Sleep 3
+            Write-Host "web page picture: $(Test-Path previews\web-dashboard.png)"
+          }
+
+          # a second window that watches this PC through the sharing
+          $r = Start-Process .\Vitals.exe -ArgumentList '--host', '127.0.0.1' -PassThru
+          Start-Sleep 10
+          $r.Refresh()
+          if ($r.HasExited) { throw "the remote window exited by itself (code $($r.ExitCode))" }
+          Write-Host "remote window title: $($r.MainWindowTitle)"
+          if ($r.MainWindowTitle -notlike '*(127.0.0.1)*') { throw "the remote window has the wrong title" }
+          $r.CloseMainWindow() | Out-Null
+          if (-not $r.WaitForExit(10000)) { $r.Kill(); throw "the remote window didn't close" }
+          if (-not (Test-Path 'Vitals.127.0.0.1.settings.json')) { throw "the remote window didn't keep its own settings file" }
+
           $p.CloseMainWindow() | Out-Null
           if (-not $p.WaitForExit(10000)) { $p.Kill(); throw "Vitals.exe didn't close" }
           Write-Host "closed cleanly"
-          $log = Join-Path $env:APPDATA 'Vitals\error.log'
-          if (Test-Path $log) { Get-Content $log; throw "error.log was written" }
+          foreach ($log in @('error.log', (Join-Path $env:APPDATA 'Vitals\error.log'))) { if (Test-Path $log) { Get-Content $log; throw "error.log was written" } }
 
       - name: Pictures of each page (made-up data, plus the real one when Libre Hardware Monitor ran)
         if: always()

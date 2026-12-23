@@ -12,16 +12,22 @@ namespace Vitals
         readonly Dashboard dash;
         readonly SensorsView sensors;
         readonly SettingsView settings;
+        readonly ProcessesView procs;
         readonly Timer saveTimer = new Timer { Interval = 800 };
         readonly Timer updateTimer = new Timer { Interval = 12 * 3600 * 1000 };
         UpdateInfo update;
-        bool lastConnected;
+        bool lastConnected, lastProcs;
+        readonly string nameGiven;
 
-        public MainForm(Hub h)
+        public MainForm(Hub h) : this(h, null) { }
+
+        /// <param name="name">--name: the window title for a watched PC (otherwise its own name)</param>
+        public MainForm(Hub h, string name)
         {
             hub = h;
+            nameGiven = name;
             var cfg = hub.Cfg;
-            Text = "Vitals";
+            Text = TitleText();
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.Font(13);
@@ -49,6 +55,9 @@ namespace Vitals
             dash = new Dashboard(hub) { Dock = DockStyle.Fill, RangeSeconds = cfg.chartSeconds };
             sensors = new SensorsView(hub) { Dock = DockStyle.Fill, RangeSeconds = cfg.chartSeconds, Visible = false };
             settings = new SettingsView(hub) { Dock = DockStyle.Fill, Visible = false };
+            procs = new ProcessesView(hub) { Dock = DockStyle.Fill, Visible = false };
+            header.ShowProcesses = lastProcs = procs.Available;
+            Controls.Add(procs);
             Controls.Add(dash);
             Controls.Add(sensors);
             Controls.Add(settings);
@@ -62,12 +71,15 @@ namespace Vitals
                 dash.Invalidate(); sensors.Invalidate();
                 SaveSoon();
             };
-            header.StatusClicked += delegate { header.SetPage(2); };
+            header.StatusClicked += delegate { header.SetPage(Header.SettingsPage); };
             header.UpdateClicked += delegate { InstallUpdate(); };
-            dash.SensorClicked += s => { header.SetPage(1); sensors.Select(s); };
-            dash.SetupClicked += delegate { header.SetPage(2); };
+            dash.SensorClicked += s => { header.SetPage(Header.SensorsPage); sensors.Select(s); };
+            dash.SetupClicked += delegate { header.SetPage(Header.SettingsPage); };
             sensors.PinsChanged += delegate { dash.Relayout(); SaveSoon(); };
             settings.Changed += delegate { SaveSoon(); };
+            settings.ShareChanged += delegate { ApplySharing(); header.Invalidate(); };
+            settings.LayoutReset += delegate { dash.Relayout(); };
+            dash.LayoutChanged += delegate { SaveSoon(); };
             settings.DisplayChanged += delegate
             {
                 if (header.RangeSeconds > cfg.historyMinutes * 60) { header.RangeSeconds = cfg.historyMinutes * 60; cfg.chartSeconds = header.RangeSeconds; dash.RangeSeconds = sensors.RangeSeconds = header.RangeSeconds; }
@@ -78,6 +90,25 @@ namespace Vitals
             updateTimer.Tick += delegate { if (cfg.autoUpdateCheck) settings.CheckForUpdates(false); };
 
             hub.Updated += OnUpdated;
+            ApplySharing();
+        }
+
+        string TitleText()
+        {
+            if (!hub.IsRemote) return "Vitals";
+            string machine = nameGiven ?? hub.Remote.MachineName ?? hub.Remote.Host;
+            return "Vitals · " + machine + " (" + hub.Remote.Host + ")";
+        }
+
+        /// <summary>Starts or stops sharing this PC's data, as the settings say (never in a window that watches another PC).</summary>
+        void ApplySharing()
+        {
+            if (hub.IsRemote) return;
+            var cfg = hub.Cfg;
+            if (!cfg.shareEnabled) { if (hub.Share != null) hub.Share.Stop(); return; }
+            if (hub.Share == null) hub.Share = new Server();
+            if (!hub.Share.Running || hub.Share.Port != cfg.sharePort) hub.Share.Start(cfg.sharePort);
+            settings.Invalidate();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -100,16 +131,28 @@ namespace Vitals
 
         void ShowPage(int p)
         {
-            dash.Visible = p == 0;
-            sensors.Visible = p == 1;
-            settings.Visible = p == 2;
-            var c = p == 0 ? (Control)dash : p == 1 ? (Control)sensors : settings;
+            dash.Visible = p == Header.DashboardPage;
+            sensors.Visible = p == Header.SensorsPage;
+            procs.Visible = p == Header.ProcessesPage;
+            settings.Visible = p == Header.SettingsPage;
+            Control c = p == Header.DashboardPage ? (Control)dash : p == Header.SensorsPage ? (Control)sensors : p == Header.ProcessesPage ? (Control)procs : settings;
             c.Focus();
         }
 
         void OnUpdated(object sender, EventArgs e)
         {
-            if (hub.Lhm.Connected != lastConnected) { lastConnected = hub.Lhm.Connected; header.Invalidate(); dash.Relayout(); }
+            if (hub.SourceConnected != lastConnected) { lastConnected = hub.SourceConnected; header.Invalidate(); dash.Relayout(); }
+            if (hub.IsRemote)
+            {
+                string t = TitleText();
+                if (t != Text) Text = t;
+                if (procs.Available != lastProcs)
+                {
+                    lastProcs = header.ShowProcesses = procs.Available;
+                    if (!lastProcs && header.Page == Header.ProcessesPage) header.SetPage(Header.DashboardPage);
+                    header.Invalidate();
+                }
+            }
             if (WindowState == FormWindowState.Minimized) return;     // nothing to draw: keep collecting history only
             if (dash.Visible) dash.Invalidate();
             else if (sensors.Visible) sensors.Invalidate();
@@ -157,12 +200,13 @@ namespace Vitals
         }
 
         // for the tests' pictures
+        public void OpenTileForPreview(string key) { dash.PreviewOpen(key); }
         public void ShowPageForPreview(int p, Sensor select) { header.SetPage(p); ShowPage(p); if (select != null) sensors.Select(select); }
 
         /// <summary>The window's inside drawn at any size (a window can't be bigger than the screen; its parts can).</summary>
         public Bitmap RenderPreview(Size size)
         {
-            Control page = dash.Visible ? (Control)dash : sensors.Visible ? (Control)sensors : settings;
+            Control page = dash.Visible ? (Control)dash : sensors.Visible ? (Control)sensors : procs.Visible ? (Control)procs : settings;
             header.Dock = DockStyle.None; page.Dock = DockStyle.None;
             header.Bounds = new Rectangle(0, 0, size.Width, header.Height);
             page.Bounds = new Rectangle(0, header.Height, size.Width, size.Height - header.Height);

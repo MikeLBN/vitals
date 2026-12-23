@@ -44,6 +44,12 @@ namespace Vitals
             Section("History"); HistoryTests();
             Section("Updates"); UpdateTests();
             Section("Windows counters on this machine"); WindowsTests();
+            Section("Processes"); ProcessTests();
+            Section("Command line"); CommandLineTests();
+            Section("Sharing: vitals.json"); VitalsJsonTests();
+            Section("Sharing: the built-in server and a window that watches it"); ServerTests();
+            Section("Watching a PC that only runs Libre Hardware Monitor"); RemoteLhmTests();
+            Section("Dashboard tiles"); TileTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -296,6 +302,218 @@ namespace Vitals
             }
         }
 
+        static void ProcessTests()
+        {
+            using (var ps = new ProcSampler())
+            {
+                ps.Sample();
+                // use some CPU so this process shows up with a load
+                var sw = Stopwatch.StartNew(); double x = 0; while (sw.ElapsedMilliseconds < 300) x += Math.Sqrt(sw.ElapsedTicks);
+                ps.Sample();
+                int me = Process.GetCurrentProcess().Id;
+                var p = ps.List.Find(q => q.Pid == me);
+                Check(ps.List.Count > 20, "processes listed: " + ps.List.Count);
+                Check(p != null && p.Name.StartsWith("Tests", StringComparison.OrdinalIgnoreCase), "finds itself: " + (p == null ? "-" : p.Name));
+                Check(p != null && p.Cpu > 1 && p.Cpu <= 100, "its CPU: " + (p == null ? 0 : p.Cpu) + " % (x=" + (x > 0) + ")");
+                Check(p != null && p.PrivateWs > 1000000 && p.Threads > 0, "its memory and threads");
+                Check(p != null && p.ParentPid > 0, "its parent");
+                Check(p != null && ProcSampler.PathOf(p) != null && ProcSampler.PathOf(p).EndsWith(".exe", StringComparison.OrdinalIgnoreCase), "its file: " + (p == null ? "-" : ProcSampler.PathOf(p)));
+                var sw2 = Stopwatch.StartNew(); ps.Sample(); long ms = sw2.ElapsedMilliseconds;
+                Check(ms < 100, "one refresh takes " + ms + " ms");
+            }
+        }
+
+        static void CommandLineTests()
+        {
+            var c = CommandLine.Parse(new[] { "--host", "192.168.1.20:8086", "--name", "Office PC" });
+            Check(c.Error == null && c.Host == "192.168.1.20:8086" && c.Name == "Office PC", "--host and --name");
+            c = CommandLine.Parse(new[] { "--host=pc", "--user=a", "--password=b c" });
+            Check(c.Host == "pc" && c.User == "a" && c.Password == "b c", "--option=value");
+            c = CommandLine.Parse(new[] { "/host", "pc" });
+            Check(c.Host == "pc", "/host works too");
+            Check(CommandLine.Parse(new[] { "--host" }).Error != null, "--host without an address is an error");
+            Check(CommandLine.Parse(new[] { "--bogus" }).Error != null, "unknown option is an error");
+            Check(CommandLine.Parse(new[] { "--help" }).Help, "--help");
+            Check(CommandLine.Parse(new[] { "--after-update" }).Error == null && CommandLine.Parse(new string[0]).Host == null, "no options = this PC");
+            string h; int port;
+            RemoteClient.SplitHost("192.168.1.20:9000", out h, out port); Check(h == "192.168.1.20" && port == 9000, "host:port");
+            RemoteClient.SplitHost("http://office:8085/", out h, out port); Check(h == "office" && port == 8085, "URL");
+            RemoteClient.SplitHost("office", out h, out port); Check(h == "office" && port == 0, "name only");
+            Check(RemoteClient.ProfileName("Office-PC:9000") == "office-pc_9000", "settings file name: " + RemoteClient.ProfileName("Office-PC:9000"));
+            Check(RemoteClient.ProfileName("http://a/b?c") == "a", "settings file name from a URL: " + RemoteClient.ProfileName("http://a/b?c"));
+        }
+
+        static List<Reading> Sample()
+        {
+            var list = Fixture("lhm-laptop.json");
+            list.Add(W("cpu/load", "CPU Total", "win/cpu", "Windows · CPU", HardwareKind.Cpu, SensorType.Load, 23.5));
+            list.Add(new Reading { Id = "win:sys/powerplan", Name = "Power plan", HardwareId = "win/system", HardwareName = "Windows · System", Group = "Windows", Kind = HardwareKind.Windows, Type = SensorType.Other, Value = float.NaN, Text = "Balanced \"quoted\" ü", Source = "win" });
+            return list;
+        }
+
+        static void VitalsJsonTests()
+        {
+            var list = Sample();
+            var procs = new List<Proc> { new Proc { Pid = 42, Name = "game.exe", Cpu = 12.5f, PrivateWs = 123456789, Io = 1000, Threads = 30 } };
+            var hub = new Hub(new Config()); hub.Apply(list, 0);
+            string json = RemoteClient.WriteVitals("LAPTOP-TEST", true, list, procs, hub.PicksJson());
+            var back = new List<Reading>(); string machine; List<Proc> pb;
+            RemoteClient.ParseVitals(json, back, out machine, out pb);
+            Check(machine == "LAPTOP-TEST", "machine name");
+            Check(back.Count == list.Count, "every reading: " + back.Count + " of " + list.Count);
+            bool same = true;
+            for (int i = 0; i < Math.Min(back.Count, list.Count); i++)
+            {
+                var a = list[i]; var b = back[i];
+                if (a.Id != b.Id || a.Name != b.Name || a.Type != b.Type || a.Kind != b.Kind || a.HardwareId != b.HardwareId || a.Text != b.Text ||
+                    !(float.IsNaN(a.Value) ? float.IsNaN(b.Value) : a.Value == b.Value)) { same = false; Console.WriteLine("         differs: " + a.Id); break; }
+            }
+            Check(same, "ids, names, types, values and text come back the same");
+            Check(pb != null && pb.Count == 1 && pb[0].Name == "game.exe" && pb[0].PrivateWs == 123456789 && Math.Abs(pb[0].Cpu - 12.5f) < 0.01, "processes");
+            var o = Json.Parse(json) as Dictionary<string, object>;
+            var picks = o != null && o.ContainsKey("picks") ? o["picks"] as Dictionary<string, object> : null;
+            Check(picks != null && (string)picks["CpuLoad"] == "win:cpu/load" && picks.ContainsKey("CpuTemp"), "dashboard picks for the web page");
+            var hub2 = new Hub(new Config()); hub2.Apply(back, 0);
+            Check(hub2.Pick(Role.CpuTemp) != null && hub2.Pick(Role.CpuTemp).Id == hub.Pick(Role.CpuTemp).Id, "the other window picks the same CPU temperature");
+        }
+
+        static string Fetch(string url, string method)
+        {
+            var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+            req.Method = method; req.Timeout = 4000; req.Proxy = null;
+            if (method == "POST") { req.ContentLength = 0; }
+            try { using (var r = (System.Net.HttpWebResponse)req.GetResponse()) using (var rd = new StreamReader(r.GetResponseStream())) return (int)r.StatusCode + " " + r.ContentType + "\n" + rd.ReadToEnd(); }
+            catch (System.Net.WebException ex) { var r = ex.Response as System.Net.HttpWebResponse; return r != null ? (int)r.StatusCode + " " + r.ContentType + "\n" : "error " + ex.Status; }
+        }
+
+        static void ServerTests()
+        {
+            using (var sv = new Server())
+            {
+                sv.Start(18087);
+                Check(sv.Running, "listens on port 18087 without administrator rights" + (sv.Error != null ? ": " + sv.Error : ""));
+                if (!sv.Running) return;
+                var list = Sample();
+                var hub = new Hub(new Config()); hub.Apply(list, 0);
+                sv.Json = RemoteClient.WriteVitals("LAPTOP-TEST", true, list, new List<Proc> { new Proc { Pid = 7, Name = "a.exe" } }, hub.PicksJson());
+                string page = Fetch("http://127.0.0.1:18087/", "GET");
+                Check(page.StartsWith("200 text/html") && page.Contains("<title>Vitals</title>") && page.Contains("/vitals.json"), "web page (" + page.Length + " characters)");
+                string data = Fetch("http://127.0.0.1:18087/vitals.json", "GET");
+                Check(data.StartsWith("200 application/json") && data.Contains("\"LAPTOP-TEST\""), "vitals.json");
+                Check(sv.Wanted, "knows someone is reading");
+                Check(Fetch("http://127.0.0.1:18087/vitals.json", "POST").StartsWith("405"), "read-only: POST is refused");
+                Check(Fetch("http://127.0.0.1:18087/kill?pid=7", "GET").StartsWith("404"), "nothing else is served");
+                var own = LhmClient.OwnAddresses();
+                if (own.Count > 0) Check(Fetch("http://" + own[0] + ":18087/vitals.json", "GET").StartsWith("200"), "reachable on this PC's network address " + own[0]);
+
+                // a window that watches it
+                var rc = new RemoteClient { Host = "127.0.0.1:18087" };
+                var got = new List<Reading>();
+                rc.Collect(got);
+                Check(rc.Connected && rc.Kind == "Vitals" && got.Count == list.Count, "another Vitals reads it: " + (rc.Error ?? got.Count + " readings"));
+                Check(rc.MachineName == "LAPTOP-TEST" && rc.Processes != null && rc.Processes.Count == 1, "with the machine name and processes");
+                var rhub = new Hub(new Config(), "127.0.0.1:18087", null, null);
+                Check(rhub.IsRemote && rhub.Share == null, "a remote window shares nothing itself");
+
+                using (var sv2 = new Server())
+                {
+                    sv2.Start(18087);
+                    Check(!sv2.Running && sv2.Error != null && sv2.Error.Contains("18087"), "a port that's taken says so: " + sv2.Error);
+                }
+            }
+            Check(Fetch("http://127.0.0.1:18087/vitals.json", "GET").StartsWith("error"), "stops listening when turned off");
+            var none = new RemoteClient { Host = "127.0.0.1:18089" };
+            none.Collect(new List<Reading>());
+            Check(!none.Connected && none.Error != null && none.Error.Contains("127.0.0.1"), "nothing there: says so: " + none.Error);
+        }
+
+        static void RemoteLhmTests()
+        {
+            var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add("http://127.0.0.1:18088/");
+            try { listener.Start(); }
+            catch (Exception ex) { Check(false, "couldn't start a test server: " + ex.Message); return; }
+            string json = File.ReadAllText(Path.Combine(Dir, "data", "lhm-laptop.json"), Encoding.UTF8);
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    while (listener.IsListening)
+                    {
+                        var ctx = listener.GetContext();
+                        bool data = ctx.Request.Url.AbsolutePath == "/data.json";
+                        ctx.Response.StatusCode = data ? 200 : 404;
+                        byte[] b = Encoding.UTF8.GetBytes(data ? json : "not found");
+                        ctx.Response.ContentType = data ? "application/json" : "text/plain";
+                        ctx.Response.OutputStream.Write(b, 0, b.Length);
+                        ctx.Response.Close();
+                    }
+                }
+                catch { }
+            }) { IsBackground = true };
+            t.Start();
+            try
+            {
+                var rc = new RemoteClient { Host = "127.0.0.1:18088" };
+                var got = new List<Reading>();
+                rc.Collect(got);
+                Check(rc.Connected && rc.Kind == "Libre Hardware Monitor", "falls back to Libre Hardware Monitor: " + (rc.Error ?? rc.Kind));
+                Check(rc.MachineName == "LAPTOP-TEST", "machine name from data.json: " + rc.MachineName);
+                Check(rc.Processes == null, "no processes from Libre Hardware Monitor");
+                Check(!got.Exists(r => r.Source == "win"), "no Windows counters of this PC mixed in");
+                var hub = new Hub(new Config(), "127.0.0.1:18088", null, null);
+                hub.Apply(got, 0);
+                Check(hub.Pick(Role.NetDown) != null && hub.Pick(Role.NetDown).Id.StartsWith("all:"), "network total added from the adapters");
+                Check(hub.Pick(Role.CpuTemp) != null && hub.Pick(Role.CpuLoad) != null, "CPU load and temperature");
+                var pv = new ProcessesView(hub);
+                Check(!pv.Available, "no Processes page for it");
+            }
+            finally { listener.Stop(); }
+        }
+
+        static void TileTests()
+        {
+            var cfg = new Config();
+            var d = new Dashboard(new Hub(cfg));
+            bool all = true;
+            foreach (var tile in Config.DefaultTiles) if (!d.Knows(Config.KeyOf(tile))) { all = false; Console.WriteLine("         unknown: " + tile); }
+            Check(all, "every default tile is known (" + Config.DefaultTiles.Length + ")");
+            Check(!d.Knows("gauge:Nonsense") && !d.Knows("card:nonsense"), "unknown tiles are skipped");
+
+            // the laptop: integrated graphics, a battery, no fans
+            var hub = new Hub(cfg);
+            hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            var placed = dash.Placed(1400);
+            Console.WriteLine("         " + string.Join("  ", placed.ToArray()));
+            Func<string, bool> has = k => placed.Exists(p => p.StartsWith(k + "@"));
+            Check(has("gauge:CpuTemp") && has("gauge:GpuLoad") && has("gauge:Battery"), "CPU temperature, GPU load and battery tiles");
+            Check(!has("gauge:GpuTemp"), "no GPU temperature tile: the laptop's graphics don't report one");
+            Check(has("chart:gpu") && has("card:battery") && has("card:coreclocks"), "graphics chart, battery and core clock cards");
+            // nothing overlaps
+            var cells = new HashSet<string>(); bool overlap = false;
+            foreach (var p in placed)
+            {
+                var n = p.Substring(p.IndexOf('@') + 1).Split(',');
+                int x = int.Parse(n[0]), y = int.Parse(n[1]), w = int.Parse(n[2]), h = int.Parse(n[3]);
+                for (int i = x; i < x + w; i++) for (int j = y; j < y + h; j++) if (!cells.Add(i + "," + j)) overlap = true;
+            }
+            Check(!overlap, "no two tiles overlap");
+            Check(placed.Exists(p => p.StartsWith("chart:cpu@") && p.EndsWith(",2,2")), "the big CPU chart is 2 by 2");
+            // pins and sizes
+            cfg.Pin("win:cpu/load");
+            Check(cfg.IsPinned("win:cpu/load") && dash.Placed(1400).Exists(p => p.StartsWith("sensor:win:cpu/load@")), "a pinned sensor becomes a tile");
+            cfg.Unpin("win:cpu/load");
+            Check(!cfg.IsPinned("win:cpu/load"), "and goes away when unpinned");
+            int i0 = cfg.IndexOf("gauge:CpuLoad");
+            cfg.Layout[i0] = "gauge:CpuLoad|b";
+            Check(dash.Placed(1400).Exists(p => p.StartsWith("gauge:CpuLoad@") && p.EndsWith(",2,2")), "a gauge can be made big");
+            Check(dash.Placed(500).TrueForAll(p => int.Parse(p.Substring(p.IndexOf('@') + 1).Split(',')[0]) + int.Parse(p.Split(',')[2]) <= 3), "a narrow window still fits every tile");
+            // old settings with a pinned list
+            var old = Config.FromJson("{\"pinned\":[\"win:cpu/load\",\"lhm:/amdcpu/0/temperature/2\"]}");
+            Check(old.IsPinned("win:cpu/load") && old.IsPinned("lhm:/amdcpu/0/temperature/2") && old.IndexOf("gauge:CpuLoad") >= 0, "sensors pinned in 1.0.4 stay pinned");
+        }
+
         static int LiveLhm(string url)
         {
             var c = new LhmClient { BaseUrl = url };
@@ -319,9 +537,9 @@ namespace Vitals
             var hub = new Hub(cfg);
             var rnd = new Random(7);
             var baseList = Fixture("lhm-new.json");
-            cfg.pinned.Add("lhm:/lpc/nct6798d/0/voltage/1");
-            cfg.pinned.Add("lhm:/gpu-nvidia/0/temperature/2");
-            cfg.pinned.Add("lhm:/amdcpu/0/power/0");
+            cfg.Pin("lhm:/lpc/nct6798d/0/voltage/1");
+            cfg.Pin("lhm:/gpu-nvidia/0/temperature/2");
+            cfg.Pin("lhm:/amdcpu/0/power/0");
             using (var w = new WinCollector())
             {
                 // made-up activity: a game starting at -3 min, a download at -2 min
@@ -361,6 +579,12 @@ namespace Vitals
                     list.Add(W("sys/uptime", "Uptime", "win/system", "Windows · System", HardwareKind.Windows, SensorType.TimeSpan, 273600 + t));
                     list.Add(W("sys/processes", "Processes", "win/system", "Windows · System", HardwareKind.Windows, SensorType.Count, 214));
                     list.Add(W("sys/threads", "Threads", "win/system", "Windows · System", HardwareKind.Windows, SensorType.Count, 3120));
+                    list.Add(W("sys/handles", "Handles", "win/system", "Windows · System", HardwareKind.Windows, SensorType.Count, 98412));
+                    list.Add(new Reading { Id = "win:sys/powerplan", Name = "Power plan", HardwareId = "win/system", HardwareName = "Windows · System", Group = "Windows", Kind = HardwareKind.Windows, Type = SensorType.Other, Value = float.NaN, Text = "Balanced", Source = "win" });
+                    list.Add(W("mem/commit", "Committed", "win/memory", "Windows · Memory", HardwareKind.Memory, SensorType.Bytes, 21.4e9));
+                    list.Add(W("mem/commitlimit", "Commit limit", "win/memory", "Windows · Memory", HardwareKind.Memory, SensorType.Bytes, 39.1e9));
+                    list.Add(W("mem/cached", "Cached", "win/memory", "Windows · Memory", HardwareKind.Memory, SensorType.Bytes, 9.8e9));
+                    list.Add(W("mem/kernel", "Kernel", "win/memory", "Windows · Memory", HardwareKind.Memory, SensorType.Bytes, 1.1e9));
                     list.Add(W("drive/C/used", "Used space", "win/drive/C", "Windows · Drive C: (Windows)", HardwareKind.Storage, SensorType.Load, 71.2));
                     list.Add(W("drive/C/free", "Free", "win/drive/C", "Windows · Drive C: (Windows)", HardwareKind.Storage, SensorType.Bytes, 286e9));
                     list.Add(W("drive/C/total", "Size", "win/drive/C", "Windows · Drive C: (Windows)", HardwareKind.Storage, SensorType.Bytes, 1000e9));
@@ -378,7 +602,23 @@ namespace Vitals
             Shoot(hub, outDir, "dashboard-narrow", new Size(900, 940), 0, null);
             Shoot(hub, outDir, "dashboard-full", new Size(1440, 1480), 0, null);
             Shoot(hub, outDir, "sensors", new Size(1440, 940), 1, hub.Get("lhm:/amdcpu/0/temperature/2"));
-            Shoot(hub, outDir, "settings", new Size(1100, 940), 2, null);
+            Shoot(hub, outDir, "dashboard-hover-chart", new Size(1440, 940), 0, null, f => f.OpenTileForPreview("chart:net"));
+            Shoot(hub, outDir, "dashboard-hover-gauge", new Size(1440, 940), 0, null, f => f.OpenTileForPreview("gauge:CpuTemp"));
+            Shoot(hub, outDir, "processes", new Size(1440, 940), 2, null);
+            Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);
+            Shoot(hub, outDir, "settings-full", new Size(1100, 3600), 3, null);
+
+            // the laptop from Mike's data.json (integrated graphics, battery): no tile for what it doesn't report
+            var hubL = new Hub(new Config { intervalMs = 1000, historyMinutes = 15, chartSeconds = 300, autoUpdateCheck = false });
+            var lap = Sample();
+            for (int t = 0; t < 300; t++)
+            {
+                var l = new List<Reading>();
+                foreach (var b in lap) { var r = Clone(b); if (r.Type == SensorType.Load && !float.IsNaN(r.Value)) r.Value = (float)Math.Max(0, Math.Min(100, r.Value + 10 * Math.Sin(t / 7.0) + rnd.NextDouble() * 6)); l.Add(r); }
+                hubL.Apply(l, t);
+            }
+            typeof(LhmClient).GetProperty("Connected").SetValue(hubL.Lhm, true, null);
+            Shoot(hubL, outDir, "laptop-dashboard", new Size(1440, 1100), 0, null);
 
             if (!string.IsNullOrEmpty(live))
             {
@@ -399,6 +639,7 @@ namespace Vitals
                 Shoot(hub2, outDir, "live-sensors", new Size(1440, 940), 1, hub2.Pick(Role.CpuLoad));
             }
             Console.WriteLine("Pictures in " + Path.GetFullPath(outDir));
+            if (File.Exists(App.ErrorLog)) { Console.WriteLine("Drawing errors (error.log):"); Console.WriteLine(File.ReadAllText(App.ErrorLog)); return 1; }
             return 0;
         }
 
@@ -414,7 +655,7 @@ namespace Vitals
 
         /// <summary>Draws the window's inside at any size (a window on the build machine can't be bigger than its small screen,
         /// so the page is drawn as a child of a small host window instead).</summary>
-        static void Shoot(Hub hub, string dir, string name, Size size, int page, Sensor select)
+        static void Shoot(Hub hub, string dir, string name, Size size, int page, Sensor select, Action<MainForm> before = null)
         {
             using (var host = new Form())
             using (var f = new MainForm(hub))
@@ -432,6 +673,7 @@ namespace Vitals
                 host.Show();
                 f.ShowPageForPreview(page, select);
                 for (int i = 0; i < 15; i++) { Application.DoEvents(); Thread.Sleep(15); }
+                if (before != null) { before(f); for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(15); } }
                 using (var bmp = f.RenderPreview(size))
                 {
                     bmp.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png);

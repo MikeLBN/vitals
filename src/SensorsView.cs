@@ -93,8 +93,8 @@ namespace Vitals
         void Build()
         {
             string filter = search.Text.Trim();
-            if (builtVersion == hub.Version && builtFilter == filter && builtPins == hub.Cfg.pinned.Count) return;
-            builtVersion = hub.Version; builtFilter = filter; builtPins = hub.Cfg.pinned.Count;
+            if (builtVersion == hub.Version && builtFilter == filter && builtPins == hub.Cfg.Layout.Count) return;
+            builtVersion = hub.Version; builtFilter = filter; builtPins = hub.Cfg.Layout.Count;
             rows.Clear();
             string lastHw = null; Row head = null; SensorType lastType = SensorType.Other; bool typeSet = false;
             foreach (var s in hub.Sensors)
@@ -186,7 +186,7 @@ namespace Vitals
 
         void TogglePin(Sensor s)
         {
-            if (!hub.Cfg.pinned.Remove(s.Id)) hub.Cfg.pinned.Add(s.Id);
+            if (hub.Cfg.IsPinned(s.Id)) hub.Cfg.Unpin(s.Id); else hub.Cfg.Pin(s.Id);
             Invalidate();
             if (PinsChanged != null) PinsChanged(this, EventArgs.Empty);
         }
@@ -260,7 +260,7 @@ namespace Vitals
                     bool sel = s == Selected;
                     if (sel) Draw.FillRound(g, rr, Theme.F(7), Theme.A(Theme.Accent, 46));
                     else if (r == hoverRow) Draw.FillRound(g, rr, Theme.F(7), Theme.Panel);
-                    bool pinned = hub.Cfg.pinned.Contains(s.Id);
+                    bool pinned = hub.Cfg.IsPinned(s.Id);
                     if (pinned || r == hoverRow)
                         Draw.Icon(g, pinned ? "pinned" : "pin", new RectangleF(left + Theme.F(9), y + Theme.F(6), Theme.F(18), Theme.F(18)), pinned ? Theme.Accent : (hoverPin ? Theme.Text : Theme.Text3));
                     float ty = y + (r.H - Theme.F(18)) / 2;
@@ -270,7 +270,7 @@ namespace Vitals
                         Color c = s.Type == SensorType.Temperature ? Theme.Heat(float.IsNaN(s.Value) ? 40 : s.Value) : Draw.KindColor(s.Kind);
                         Draw.Spark(g, new RectangleF(sparkL, y + Theme.F(5), sparkR - sparkL, r.H - Theme.F(10)), hub, s, RangeSeconds, c);
                     }
-                    Draw.Text(g, Units.Format(s.Type, s.Value), vf, float.IsNaN(s.Value) ? Theme.Text3 : Theme.Text, valR, ty, 2);
+                    Draw.Text(g, Units.Format(s), vf, float.IsNaN(s.Value) && s.Text == null ? Theme.Text3 : Theme.Text, valR, ty, 2);
                     Draw.Text(g, Units.Format(s.Type, s.Min), mf, Theme.Text2, minR, ty + Theme.F(0.5f), 2);
                     Draw.Text(g, Units.Format(s.Type, s.Max), mf, Theme.Text2, maxR, ty + Theme.F(0.5f), 2);
                 }
@@ -317,7 +317,7 @@ namespace Vitals
             Draw.Text(g, unit, Theme.Font(16), Theme.Text2, px + w + Theme.F(4), y + Theme.F(24), 0);
 
             // pin button
-            bool pinned = hub.Cfg.pinned.Contains(s.Id);
+            bool pinned = hub.Cfg.IsPinned(s.Id);
             string pt = pinned ? "Pinned to dashboard" : "Pin to dashboard";
             var pf = Theme.Bold(12.5f);
             float pbw = Draw.Measure(g, pt, pf).Width + Theme.F(42);

@@ -13,8 +13,10 @@ namespace Vitals
         public event EventHandler Changed;          // something to save
         public event EventHandler DisplayChanged;   // units / history changed: redraw
         public event Action<UpdateInfo> UpdateFound;
+        public event EventHandler ShareChanged;     // sharing turned on or off, or a new port
+        public event EventHandler LayoutReset;
 
-        readonly Label lhmStatus, updStatus;
+        readonly Label lhmStatus, updStatus, shareStatus;
         readonly Field url, user, pass, token;
         int y;
         const int ColW = 720;
@@ -31,6 +33,20 @@ namespace Vitals
             HandleCreated += delegate { try { SetWindowTheme(Handle, "DarkMode_Explorer", null); } catch { } };
             y = Theme.S(22);
 
+            if (hub.IsRemote)
+            {
+                // ---- a window that watches another PC ----
+                Section("Watching " + hub.Remote.Host);
+                lhmStatus = Label("", false);
+                lhmStatus.ForeColor = Theme.Text2;
+                y += Theme.S(20);
+                Steps(null,
+                    "This window shows another PC. It was opened with --host " + hub.Remote.Host + ", so its address can only be changed in the shortcut that opened it.\n" +
+                    "Vitals first asks that PC's Vitals (with Share this PC's data turned on there, port " + Server.DefaultPort + "). If that PC has no Vitals, it reads its Libre Hardware Monitor Remote Web Server (port 8085) instead; then the Processes page isn't available.\n" +
+                    "This window's settings are kept in " + System.IO.Path.GetFileName(Config.FilePath) + ", apart from the main window's.");
+            }
+            else
+            {
             // ---- Libre Hardware Monitor ----
             Section("Libre Hardware Monitor");
             var lhmOn = new Toggle { Checked = cfg.lhmEnabled };
@@ -46,7 +62,7 @@ namespace Vitals
             Place(test, url.Width + Theme.S(10), true);
             lhmStatus = Label("", false);
             lhmStatus.ForeColor = Theme.Text2;
-            y += Theme.S(6);
+            y += Theme.S(26);
 
             user = new Field("User name", false) { Width = Theme.S(220) };
             pass = new Field("Password", true) { Width = Theme.S(220) };
@@ -75,6 +91,7 @@ namespace Vitals
                 "3.  Options › Remote Web Server › Interface / Port shows where it listens. 8085 is the default port. If you use another port, type it above, such as http://localhost:9000. The interface can be any of this PC's addresses: Vitals finds it.\n" +
                 "4.  If Windows Firewall asks about Libre Hardware Monitor, Vitals only needs it on this PC, so you can click Cancel.\n" +
                 "5.  To have it always running: tick Options › Run On Windows Startup, Options › Start Minimized and Options › Minimize To Tray.");
+            }
 
             // ---- display ----
             Section("Display");
@@ -100,6 +117,75 @@ namespace Vitals
             var top = new Toggle { Checked = cfg.alwaysOnTop };
             Row("Always on top", "Keep the Vitals window above other windows.", top);
             top.Changed += delegate { cfg.alwaysOnTop = top.Checked; var f = FindForm(); if (f != null) f.TopMost = top.Checked; Save(); };
+
+            // ---- dashboard ----
+            Section("Dashboard");
+            var fill = new Segmented("Filled", "Lines");
+            fill.Selected = cfg.chartFill ? 0 : 1;
+            Row("Charts", "Filled shades the area under each line; Lines draws the lines only.", fill);
+            fill.Changed += delegate { cfg.chartFill = fill.Selected == 0; Save(); Display(); };
+            Label("Tiles", true);
+            Label("Drag a tile to move it. Right-click a tile to make it small, wide or big, or to remove it. Right-click anywhere on the dashboard and choose Add tile for more, or pin any sensor from the Sensors page. Hover over a tile for a moment to see more.", false);
+            var reset = new DarkButton("Reset dashboard layout");
+            Place(reset, 0, true);
+            y += Theme.S(14);
+            reset.Click += delegate
+            {
+                if (MessageBox.Show(FindForm(), "Put every tile back to where it started? Pinned sensors are removed too.", "Vitals", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                cfg.tiles.Clear(); Save();
+                if (LayoutReset != null) LayoutReset(this, EventArgs.Empty);
+            };
+
+            // ---- sharing (local windows only) ----
+            if (!hub.IsRemote)
+            {
+                Section("Share this PC's data");
+                var share = new Toggle { Checked = cfg.shareEnabled };
+                Row("Share on the network", "Lets Vitals on other PCs show this PC (Vitals.exe --host " + Environment.MachineName + "), and gives a live page you can open in any browser on your network. Read-only: nobody can end processes or change anything from there. Off by default.", share);
+                var port = new Field(Server.DefaultPort.ToString(), false) { Width = Theme.S(120) };
+                port.Text = cfg.sharePort.ToString();
+                Label("Port", true);
+                Label("Vitals listens on this port. " + Server.DefaultPort + " is the default; change it only if another program uses it.", false);
+                Place(port, 0, true);
+                shareStatus = Label("", false);
+                shareStatus.ForeColor = Theme.Text2;
+                y += Theme.S(26);     // room for a second line of status
+                share.Changed += delegate { cfg.shareEnabled = share.Checked; Save(); if (ShareChanged != null) ShareChanged(this, EventArgs.Empty); RefreshStatus(); };
+                port.Box.Leave += delegate
+                {
+                    int p;
+                    if (!int.TryParse(port.Text.Trim(), out p) || p < 1 || p > 65535) { port.Text = cfg.sharePort.ToString(); return; }
+                    if (p == cfg.sharePort) return;
+                    cfg.sharePort = p; Save();
+                    if (ShareChanged != null) ShareChanged(this, EventArgs.Empty);
+                    RefreshStatus();
+                };
+                Steps("Windows Firewall (once)",
+                    "1.  When you turn sharing on, Windows Security may show \"Windows Defender Firewall has blocked some features of this app\" for Vitals.\n" +
+                    "2.  Tick Private networks. Leave Public networks unticked, so Vitals is only reachable at home or at work, not on café or hotel Wi-Fi.\n" +
+                    "3.  Click Allow access. Windows asks for administrator approval for this one click; Vitals itself keeps running without administrator rights.\n" +
+                    "4.  If you clicked Cancel by mistake: Start › type Allow an app through Windows Firewall › open it › Change settings › find Vitals in the list › tick Private › OK.\n" +
+                    "5.  If your network is set to Public, other devices can't reach Vitals: Settings › Network & internet › Wi-Fi or Ethernet › your network › Network profile type › Private network.");
+                Label("Remote control", true);
+                Label("Sharing is read-only on purpose. Ending processes or changing priority from another PC could come later, behind a password, if you want it.", false);
+                y += Theme.S(8);
+            }
+
+            // ---- command line ----
+            Section("Shortcuts for other PCs");
+            Label("To watch another PC, make a shortcut to Vitals.exe and add its address after the path, in the shortcut's Target box. Each PC gets its own window and settings.", false);
+            Steps("Command-line options",
+                "--host ADDRESS  watches another PC: its name or IP, with a port if it isn't the default (pc, 192.168.1.20, pc:9000).\n" +
+                "--user NAME  and  --password TEXT  sign in to that PC's Libre Hardware Monitor, if it asks for a password.\n" +
+                "--name TEXT  puts your own name for that PC in the window title.\n" +
+                "--help  shows this list.\n" +
+                "Starting the same shortcut again brings its open window to the front instead of opening a second one.");
+            Steps("Making the shortcut",
+                "1.  Right-click Vitals.exe › Show more options › Create shortcut (or Send to › Desktop (create shortcut)).\n" +
+                "2.  Right-click the new shortcut › Properties › Shortcut tab.\n" +
+                "3.  In Target, after the closing quote, add a space and --host and the PC's name or IP, for example:  \"C:\\Tools\\Vitals\\Vitals.exe\" --host 192.168.1.20\n" +
+                "4.  Click OK, then rename the shortcut, for example Vitals - Office PC.\n" +
+                "5.  On that PC, either turn on Share on the network in its Vitals, or run its Libre Hardware Monitor with Options › Remote Web Server › Run.");
 
             // ---- updates ----
             Section("Updates");
@@ -154,9 +240,32 @@ namespace Vitals
 
         void RefreshStatus()
         {
-            if (lhmStatus == null || !Visible) return;
+            if (!Visible) return;
+            if (shareStatus != null)
+            {
+                string st; Color sc;
+                var sv = hub.Share;
+                if (!hub.Cfg.shareEnabled) { st = "Off."; sc = Theme.Text3; }
+                else if (sv == null || !sv.Running) { st = sv != null && sv.Error != null ? sv.Error : "Starting…"; sc = Theme.Warn; }
+                else
+                {
+                    var ips = LhmClient.OwnAddresses();
+                    string first = ips.Count > 0 ? ips[0] : Environment.MachineName;
+                    st = "On. Open http://" + first + ":" + sv.Port + " in a browser on another device, or use Vitals.exe --host " + first + (sv.Port == Server.DefaultPort ? "" : ":" + sv.Port) + " on another PC.";
+                    if (ips.Count > 1) st += " Other addresses of this PC: " + string.Join(", ", ips.GetRange(1, Math.Min(3, ips.Count - 1)).ToArray()) + ".";
+                    sc = Theme.Good;
+                }
+                if (shareStatus.Text != st) shareStatus.Text = st;
+                shareStatus.ForeColor = sc;
+            }
+            if (lhmStatus == null) return;
             string t; Color c;
-            if (!hub.Cfg.lhmEnabled) { t = "Off. Vitals is showing Windows data only."; c = Theme.Text3; }
+            if (hub.IsRemote)
+            {
+                if (hub.Remote.Connected) { t = "Connected to " + (hub.Remote.Kind ?? "") + " at " + (hub.Remote.Url ?? hub.Remote.Host) + " · " + hub.Remote.SensorCount + " readings"; c = Theme.Good; }
+                else { t = hub.Remote.Error ?? "Not connected"; c = Theme.Warn; }
+            }
+            else if (!hub.Cfg.lhmEnabled) { t = "Off. Vitals is showing Windows data only."; c = Theme.Text3; }
             else if (hub.Lhm.Connected) { t = "Connected at " + (hub.Lhm.ActiveUrl ?? hub.Lhm.DataUrl).Replace("/data.json", "") + " · " + hub.Lhm.SensorCount + " sensors from Libre Hardware Monitor"; c = Theme.Good; }
             else { t = hub.Lhm.Error ?? "Not connected"; c = Theme.Warn; }
             if (lhmStatus.Text != t) lhmStatus.Text = t;

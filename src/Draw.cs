@@ -208,7 +208,11 @@ namespace Vitals
                 case SensorType.Throughput: case SensorType.Bytes:
                     s.Lo = 0; s.Hi = NiceBytes(float.IsNaN(hi) ? 0 : hi * 1.08f); break;
                 default:
-                    s.Lo = 0; s.Hi = Nice(float.IsNaN(hi) ? 1 : hi * 1.08f); break;
+                    {
+                        // a floor keeps an idle chart readable (0.03 W steps would all show as 0.0)
+                        float floor = s.Type == SensorType.Power ? 5 : s.Type == SensorType.Clock ? 1000 : s.Type == SensorType.Fan ? 1000 : 0;
+                        s.Lo = 0; s.Hi = Nice(Math.Max(floor, float.IsNaN(hi) ? 1 : hi * 1.08f)); break;
+                    }
             }
         }
 

@@ -1,7 +1,10 @@
-// Vitals - the dashboard: gauges, history charts, processor threads, fans, storage, system and pinned sensors.
+// Vitals - the dashboard: live tiles in three sizes (small 1x1, wide 2x1, big 2x2) that can be dragged to a new place,
+// resized, removed and added (right-click). Hovering a tile for a moment opens it up with more detail, animated.
+// The timer for that animation runs only while something moves.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace Vitals
@@ -11,213 +14,360 @@ namespace Vitals
         readonly Hub hub;
         public int RangeSeconds = 300;
         public event Action<Sensor> SensorClicked;
-        public event EventHandler SetupClicked;
+        public event EventHandler SetupClicked, LayoutChanged;
+
+        // ---- tiles ----
 
         abstract class Tile
         {
+            public string Key, Title;
+            public char Size = 's';
             public RectangleF R;
-            public Sensor Target;                 // opened in Sensors when clicked
-            public Action Click;
-            public abstract void Paint(Graphics g, Dashboard d);
+            public int Index;              // place in the saved layout
+            public abstract bool Available(Hub h);
+            public abstract void Paint(Graphics g, Dashboard d, RectangleF r, bool open);
+            public virtual Sensor Target(Hub h) { return null; }
         }
 
         readonly List<Tile> tiles = new List<Tile>();
-        int layoutVersion = -1, layoutWidth = -1; bool layoutLhm; int layoutPins = -1;
-        float contentHeight, scroll;
-        Tile hoverTile;
+        RectangleF banner = RectangleF.Empty;
+        float contentHeight, scroll, cellW, cellH, gap, pad;
+        int cols;
+        int layoutVersion = -1, layoutWidth = -1, layoutCount = -1; bool layoutConnected; string layoutSig;
+
+        // hover + animation
+        Tile hover, open; float openT; int openDir;     // openDir: +1 opening, -1 closing
+        readonly Timer animTimer = new Timer { Interval = 15 };
+        readonly Timer hoverTimer = new Timer { Interval = 320 };
+        DateTime animLast;
         Point mouse = new Point(-1, -1);
         readonly Draw.ChartState chartState = new Draw.ChartState();
 
-        public Dashboard(Hub h) { hub = h; }
+        // dragging
+        Tile drag; Point downAt; bool dragging; PointF dragOffset; Tile downTile;
+
+        public Dashboard(Hub h)
+        {
+            hub = h;
+            animTimer.Tick += delegate { Animate(); };
+            hoverTimer.Tick += delegate
+            {
+                hoverTimer.Stop();
+                if (hover != null && !dragging) { open = hover; openDir = 1; StartAnim(); }
+            };
+        }
 
         public void Relayout() { layoutVersion = -1; Invalidate(); }
 
+        Tile Make(string entry)
+        {
+            string key = Config.KeyOf(entry);
+            Tile t = null;
+            if (key.StartsWith("gauge:"))
+            {
+                Role r;
+                if (Enum.TryParse(key.Substring(6), out r)) t = new GaugeTile(r);
+            }
+            else if (key.StartsWith("chart:")) t = ChartTile.Make(key.Substring(6));
+            else if (key.StartsWith("card:")) t = CardTile.Make(key.Substring(5));
+            else if (key.StartsWith("sensor:")) t = new SensorTile(key.Substring(7));
+            if (t == null) return null;
+            t.Key = key;
+            char sz = Config.SizeOf(entry);
+            t.Size = sz == 'w' || sz == 'b' ? sz : 's';
+            return t;
+        }
+
+        /// <summary>Everything that can be put on the dashboard, for the Add tile menu.</summary>
+        static readonly string[][] Catalog =
+        {
+            new[] { "Gauges", "gauge:CpuLoad", "gauge:CpuTemp", "gauge:CpuClock", "gauge:CpuPower", "gauge:GpuLoad", "gauge:GpuTemp", "gauge:GpuPower", "gauge:GpuMemLoad", "gauge:MemLoad", "gauge:DiskActive", "gauge:Battery" },
+            new[] { "Charts", "chart:cpu", "chart:gpu", "chart:net", "chart:disk", "chart:mem", "chart:power", "chart:clocks" },
+            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system" }
+        };
+
+        // ---- layout ----
+
+        void DoLayout()
+        {
+            var cfgTiles = hub.Cfg.Layout;
+            string sig = string.Join(",", cfgTiles.ToArray());
+            bool conn = hub.SourceConnected || (!hub.IsRemote && !hub.Cfg.lhmEnabled);
+            if (layoutVersion == hub.Version && layoutWidth == Width && layoutConnected == conn && layoutSig == sig && layoutCount == hub.Sensors.Count) return;
+            layoutVersion = hub.Version; layoutWidth = Width; layoutConnected = conn; layoutSig = sig; layoutCount = hub.Sensors.Count;
+
+            var old = new Dictionary<string, Tile>();
+            foreach (var t in tiles) old[t.Key] = t;
+            tiles.Clear();
+            for (int i = 0; i < cfgTiles.Count; i++)
+            {
+                var t = Make(cfgTiles[i]);
+                if (t == null) continue;
+                Tile prev;
+                if (old.TryGetValue(t.Key, out prev)) { prev.Size = t.Size; t = prev; }
+                t.Index = i;
+                if (t.Available(hub)) tiles.Add(t);
+            }
+            if (open != null && !tiles.Contains(open)) { open = null; openT = 0; }
+            if (hover != null && !tiles.Contains(hover)) hover = null;
+
+            pad = Theme.F(18); gap = Theme.F(12);
+            float W = Width - pad * 2;
+            float y = pad;
+            banner = RectangleF.Empty;
+            if (!conn)
+            {
+                banner = new RectangleF(pad, y, W, Theme.F(66));
+                y += banner.Height + gap;
+            }
+            cols = Math.Max(2, (int)((W + gap) / (Theme.F(150) + gap)));
+            cellW = (W - gap * (cols - 1)) / cols;
+            cellH = Math.Max(Theme.F(164), Math.Min(Theme.F(196), cellW * 1.0f));
+            var used = new List<bool[]>();
+            float top = y;
+            foreach (var t in tiles)
+            {
+                int w = t.Size == 's' ? 1 : 2, h = t.Size == 'b' ? 2 : 1;
+                w = Math.Min(w, cols);
+                int row = 0, col = 0;
+                for (row = 0; ; row++)
+                {
+                    bool placed = false;
+                    for (col = 0; col + w <= cols; col++)
+                        if (Free(used, row, col, w, h)) { placed = true; break; }
+                    if (placed) break;
+                }
+                for (int r = row; r < row + h; r++) { while (used.Count <= r) used.Add(new bool[cols]); for (int c = col; c < col + w; c++) used[r][c] = true; }
+                t.R = new RectangleF(pad + col * (cellW + gap), top + row * (cellH + gap), w * cellW + (w - 1) * gap, h * cellH + (h - 1) * gap);
+            }
+            contentHeight = top + used.Count * (cellH + gap) - gap + pad;
+            if (tiles.Count == 0) contentHeight = top + Theme.F(80);
+            scroll = Math.Max(0, Math.Min(scroll, contentHeight - Height));
+        }
+
+        static bool Free(List<bool[]> used, int row, int col, int w, int h)
+        {
+            for (int r = row; r < row + h; r++)
+            {
+                if (r >= used.Count) continue;
+                for (int c = col; c < col + w; c++) if (used[r][c]) return false;
+            }
+            return true;
+        }
+
+        // ---- the opened (hovered) tile ----
+
+        RectangleF OpenRect(Tile t)
+        {
+            int w = t.Size == 'b' ? 4 : 3, h = 2;
+            w = Math.Min(w, Math.Max(2, cols));
+            if (w == 2 && t.Size == 'b') h = 3;
+            float W = w * cellW + (w - 1) * gap, H = h * cellH + (h - 1) * gap;
+            if (W < t.R.Width) W = t.R.Width;
+            if (H < t.R.Height) H = t.R.Height;
+            float x = t.R.X, y = t.R.Y;
+            float right = Width - pad;
+            if (x + W > right) x = Math.Max(pad, t.R.Right - W);
+            float viewBottom = scroll + Height - pad;
+            if (y + H > viewBottom) y = Math.Max(scroll + pad, t.R.Bottom - H);
+            return new RectangleF(x, y, W, H);
+        }
+
+        static float Ease(float t) { t = Math.Max(0, Math.Min(1, t)); return 1 - (1 - t) * (1 - t) * (1 - t); }
+
+        RectangleF CurrentOpenRect()
+        {
+            var a = open.R; var b = OpenRect(open);
+            float e = Ease(openT);
+            return new RectangleF(a.X + (b.X - a.X) * e, a.Y + (b.Y - a.Y) * e, a.Width + (b.Width - a.Width) * e, a.Height + (b.Height - a.Height) * e);
+        }
+
+        void StartAnim() { animLast = DateTime.UtcNow; if (!animTimer.Enabled) animTimer.Start(); }
+
+        void Animate()
+        {
+            var now = DateTime.UtcNow;
+            float dt = (float)(now - animLast).TotalMilliseconds; animLast = now;
+            if (open == null) { animTimer.Stop(); return; }
+            var before = CurrentOpenRect();
+            openT += openDir > 0 ? dt / 160f : -dt / 110f;
+            if (openT >= 1) { openT = 1; animTimer.Stop(); }
+            if (openT <= 0) { openT = 0; animTimer.Stop(); open = null; }
+            var after = open != null ? CurrentOpenRect() : before;
+            var u = RectangleF.Union(before, after);
+            u.Inflate(Theme.F(26), Theme.F(26));
+            Invalidate(Rectangle.Round(new RectangleF(u.X, u.Y - scroll, u.Width, u.Height)));
+        }
+
+        void Close()
+        {
+            hoverTimer.Stop();
+            if (open != null && openDir > 0) { openDir = -1; StartAnim(); }
+        }
+
         // ---- input ----
+
+        Tile TileAt(PointF p)
+        {
+            var q = new PointF(p.X, p.Y + scroll);
+            if (open != null && CurrentOpenRect().Contains(q)) return open;
+            foreach (var t in tiles) if (t.R.Contains(q)) return t;
+            return null;
+        }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             mouse = e.Location;
-            var t = TileAt(e.Location);
-            Cursor = t != null && (t.Target != null || t.Click != null) ? Cursors.Hand : Cursors.Default;
-            if (t != hoverTile)
+            if (downTile != null && e.Button == MouseButtons.Left)
             {
-                if (hoverTile != null) InvalidateTile(hoverTile);
-                hoverTile = t;
+                if (!dragging && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
+                {
+                    dragging = true; drag = downTile; Close(); open = null; openT = 0;
+                    dragOffset = new PointF(downAt.X - drag.R.X, downAt.Y + scroll - drag.R.Y);
+                }
+                if (dragging) { MoveDragged(e.Location); Invalidate(); return; }
             }
-            if (t is ChartTile) chartState.HoverX = e.X; else chartState.HoverX = -1;
-            if (t != null) InvalidateTile(t);
+            var t = TileAt(e.Location);
+            if (t != hover)
+            {
+                hover = t;
+                hoverTimer.Stop();
+                if (open != null && t != open) Close();
+                if (t != null && t != open) hoverTimer.Start();
+                Invalidate();
+            }
+            Cursor = t != null ? Cursors.Hand : Cursors.Default;
+            if (t != null && (t is ChartTile || t is GaugeTile || t is SensorTile))
+            {
+                chartState.HoverX = e.X;
+                var r = t == open ? CurrentOpenRect() : t.R;
+                Invalidate(Rectangle.Round(new RectangleF(r.X - 2, r.Y - scroll - 2, r.Width + 4, r.Height + 4)));
+            }
             base.OnMouseMove(e);
+        }
+
+        void MoveDragged(Point p)
+        {
+            var q = new PointF(p.X, p.Y + scroll);
+            foreach (var t in tiles)
+            {
+                if (t == drag || !t.R.Contains(q)) continue;
+                var l = hub.Cfg.Layout;
+                int from = drag.Index, to = t.Index;
+                if (from < 0 || from >= l.Count || to < 0 || to >= l.Count) return;
+                string item = l[from];
+                l.RemoveAt(from);
+                l.Insert(to, item);
+                layoutVersion = -1;
+                DoLayout();
+                break;
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) { downTile = TileAt(e.Location); downAt = e.Location; dragging = false; }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                if (dragging) { dragging = false; drag = null; Invalidate(); if (LayoutChanged != null) LayoutChanged(this, EventArgs.Empty); }
+                else if (downTile != null && downTile == TileAt(e.Location))
+                {
+                    var s = downTile.Target(hub);
+                    if (s != null && SensorClicked != null) SensorClicked(s);
+                }
+                else if (banner.Contains(new PointF(e.X, e.Y + scroll)) && SetupClicked != null) SetupClicked(this, EventArgs.Empty);
+                downTile = null;
+            }
+            else if (e.Button == MouseButtons.Right) Menu(TileAt(e.Location), e.Location);
+            base.OnMouseUp(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            if (hoverTile != null) InvalidateTile(hoverTile);
-            hoverTile = null; chartState.HoverX = -1; mouse = new Point(-1, -1);
+            hover = null; hoverTimer.Stop(); chartState.HoverX = -1; mouse = new Point(-1, -1);
+            if (!dragging) Close();
+            Invalidate();
             base.OnMouseLeave(e);
-        }
-
-        protected override void OnMouseClick(MouseEventArgs e)
-        {
-            var t = TileAt(e.Location);
-            if (t != null && e.Button == MouseButtons.Left)
-            {
-                if (t.Click != null) t.Click();
-                else if (t.Target != null && SensorClicked != null) SensorClicked(t.Target);
-            }
-            base.OnMouseClick(e);
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             float max = Math.Max(0, contentHeight - Height);
             float ns = Math.Max(0, Math.Min(max, scroll - e.Delta * Theme.F(0.6f)));
-            if (ns != scroll) { scroll = ns; Invalidate(); }
+            if (ns != scroll) { scroll = ns; Close(); open = null; openT = 0; Invalidate(); }
             base.OnMouseWheel(e);
         }
 
         protected override void OnMouseEnter(EventArgs e) { Focus(); base.OnMouseEnter(e); }
 
-        Tile TileAt(Point p)
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (!Visible) { hoverTimer.Stop(); animTimer.Stop(); open = null; openT = 0; } }
+
+        void Menu(Tile t, Point at)
         {
-            var q = new PointF(p.X, p.Y + scroll);
-            foreach (var t in tiles) if (t.R.Contains(q)) return t;
-            return null;
-        }
-
-        void InvalidateTile(Tile t)
-        {
-            Invalidate(Rectangle.Inflate(Rectangle.Round(new RectangleF(t.R.X, t.R.Y - scroll, t.R.Width, t.R.Height)), 2, 2));
-        }
-
-        // ---- layout ----
-
-        void DoLayout()
-        {
-            bool lhm = hub.Lhm.Connected || !hub.Cfg.lhmEnabled;
-            if (layoutVersion == hub.Version && layoutWidth == Width && layoutLhm == lhm && layoutPins == hub.Cfg.pinned.Count) return;
-            layoutVersion = hub.Version; layoutWidth = Width; layoutLhm = lhm; layoutPins = hub.Cfg.pinned.Count;
-            tiles.Clear();
-            float pad = Theme.F(18), gap = Theme.F(12);
-            float W = Width - pad * 2;
-            float y = pad;
-
-            if (!lhm)
+            Close(); open = null; openT = 0;
+            var m = Menus.New();
+            var l = hub.Cfg.Layout;
+            if (t != null)
             {
-                var b = new BannerTile();
-                b.R = new RectangleF(pad, y, W, Theme.F(66));
-                b.Click = () => { if (SetupClicked != null) SetupClicked(this, EventArgs.Empty); };
-                tiles.Add(b);
-                y += b.R.Height + gap;
-            }
-
-            // gauges
-            var gauges = new List<GaugeTile>();
-            AddGauge(gauges, Role.CpuLoad, "CPU", true);
-            AddGauge(gauges, Role.CpuTemp, "CPU temperature", true);
-            AddGauge(gauges, Role.GpuLoad, "GPU", false);
-            AddGauge(gauges, Role.GpuTemp, "GPU temperature", hub.Pick(Role.GpuLoad) != null && !hub.Lhm.Connected);
-            AddGauge(gauges, Role.MemLoad, "Memory", true);
-            AddGauge(gauges, Role.GpuMemLoad, "GPU memory", false);
-            AddGauge(gauges, Role.CpuPower, "CPU power", false);
-            AddGauge(gauges, Role.GpuPower, "GPU power", false);
-            int fit = Math.Max(2, (int)((W + gap) / (Theme.F(158) + gap)));
-            int n = Math.Min(gauges.Count, Math.Min(8, fit));
-            if (n > 0)
-            {
-                float gw = (W - gap * (n - 1)) / n;
-                float gh = Math.Min(Theme.F(232), Math.Max(Theme.F(150), gw * 0.98f));
-                for (int i = 0; i < n; i++) { gauges[i].R = new RectangleF(pad + i * (gw + gap), y, gw, gh); tiles.Add(gauges[i]); }
-                y += gh + gap;
-            }
-
-            // charts
-            var charts = new List<ChartTile>();
-            var cpuS = new List<Series>();
-            Add(cpuS, hub.Pick(Role.CpuLoad), Theme.Cpu, 0, "Load");
-            Add(cpuS, hub.Pick(Role.CpuTemp), Theme.CpuTemp, 1, "Temperature");
-            if (cpuS.Count > 0) charts.Add(new ChartTile("Processor", cpuS, hub.Pick(Role.CpuLoad)));
-            var gpuS = new List<Series>();
-            Add(gpuS, hub.Pick(Role.GpuLoad), Theme.Gpu, 0, "Load");
-            Add(gpuS, hub.Pick(Role.GpuTemp), Theme.GpuTemp, 1, "Temperature");
-            if (gpuS.Count > 0) charts.Add(new ChartTile("Graphics", gpuS, hub.Pick(Role.GpuLoad) ?? hub.Pick(Role.GpuTemp)));
-            var netS = new List<Series>();
-            Add(netS, hub.Pick(Role.NetDown), Theme.NetDown, 0, "Download");
-            Add(netS, hub.Pick(Role.NetUp), Theme.NetUp, 0, "Upload");
-            if (netS.Count > 0) charts.Add(new ChartTile("Network", netS, hub.Pick(Role.NetDown)));
-            var diskS = new List<Series>();
-            Add(diskS, hub.Pick(Role.DiskRead), Theme.DiskRead, 0, "Read");
-            Add(diskS, hub.Pick(Role.DiskWrite), Theme.DiskWrite, 0, "Write");
-            if (diskS.Count > 0) charts.Add(new ChartTile("Disks", diskS, hub.Pick(Role.DiskRead)));
-            var memS = new List<Series>();
-            Add(memS, hub.Pick(Role.MemLoad), Theme.Mem, 0, "Memory");
-            Add(memS, hub.Pick(Role.GpuMemLoad), Theme.Gpu, 0, "GPU memory");
-            if (memS.Count > 0) charts.Add(new ChartTile("Memory", memS, hub.Pick(Role.MemLoad)));
-            var powS = new List<Series>();
-            Add(powS, hub.Pick(Role.CpuPower), Theme.Power, 0, "CPU");
-            Add(powS, hub.Pick(Role.GpuPower), Theme.GpuTemp, 0, "GPU");
-            if (powS.Count > 0) charts.Add(new ChartTile("Power", powS, hub.Pick(Role.CpuPower) ?? hub.Pick(Role.GpuPower)));
-
-            int cols = W > Theme.F(940) ? 2 : 1;
-            float ch = Theme.F(214);
-            float cw = (W - gap * (cols - 1)) / cols;
-            for (int i = 0; i < charts.Count; i++)
-            {
-                int col = i % cols;
-                bool last = i == charts.Count - 1 && col == 0 && cols > 1;
-                charts[i].R = new RectangleF(pad + col * (cw + gap), y, last ? W : cw, ch);
-                tiles.Add(charts[i]);
-                if (col == cols - 1 || last) y += ch + gap;
-            }
-
-            // information row
-            var info = new List<Tile>();
-            if (hub.Cores.Count > 0) info.Add(new CoresTile());
-            info.Add(new FansTile());
-            info.Add(new StorageTile());
-            info.Add(new SystemTile());
-            int icols = W > Theme.F(1180) ? 4 : W > Theme.F(620) ? 2 : 1;
-            float iw = (W - gap * (icols - 1)) / icols, ih = Theme.F(236);
-            for (int i = 0; i < info.Count; i++)
-            {
-                int col = i % icols;
-                info[i].R = new RectangleF(pad + col * (iw + gap), y, iw, ih);
-                tiles.Add(info[i]);
-                if (col == icols - 1 || i == info.Count - 1) y += ih + gap;
-            }
-
-            // pinned sensors
-            var pins = new List<Sensor>();
-            foreach (var id in hub.Cfg.pinned) { var s = hub.Get(id); if (s != null) pins.Add(s); }
-            if (pins.Count > 0)
-            {
-                var head = new TitleTile("Pinned");
-                head.R = new RectangleF(pad, y, W, Theme.F(26));
-                tiles.Add(head);
-                y += head.R.Height + Theme.F(4);
-                int pcols = Math.Max(1, (int)((W + gap) / (Theme.F(230) + gap)));
-                float pw = (W - gap * (pcols - 1)) / pcols, ph = Theme.F(104);
-                for (int i = 0; i < pins.Count; i++)
+                var title = Menus.Item(m, t.Title, null); title.Enabled = false;
+                m.Items.Add(new ToolStripSeparator());
+                string[] names = { "Small", "Wide", "Big" }; char[] codes = { 's', 'w', 'b' };
+                for (int i = 0; i < 3; i++)
                 {
-                    int col = i % pcols;
-                    var t = new PinTile(); t.Target = pins[i];
-                    t.R = new RectangleF(pad + col * (pw + gap), y, pw, ph);
-                    tiles.Add(t);
-                    if (col == pcols - 1 || i == pins.Count - 1) y += ph + gap;
+                    char c = codes[i];
+                    var it = Menus.Item(m, names[i], () => { if (t.Index < l.Count) { l[t.Index] = t.Key + "|" + c; Changed(); } });
+                    it.Checked = t.Size == c;
                 }
+                m.Items.Add(new ToolStripSeparator());
+                Menus.Item(m, "Remove tile", () => { if (t.Index < l.Count) { l.RemoveAt(t.Index); Changed(); } });
+                var s = t.Target(hub);
+                if (s != null) Menus.Item(m, "Open in Sensors", () => { if (SensorClicked != null) SensorClicked(s); });
+                m.Items.Add(new ToolStripSeparator());
             }
-            contentHeight = y + pad - gap;
-            scroll = Math.Max(0, Math.Min(scroll, contentHeight - Height));
+            var add = Menus.Item(m, "Add tile", null);
+            foreach (var group in Catalog)
+            {
+                var gi = Menus.Item(add, group[0], null);
+                int n = 0;
+                for (int i = 1; i < group.Length; i++)
+                {
+                    string key = group[i];
+                    if (hub.Cfg.IndexOf(key) >= 0) continue;
+                    var tile = Make(key + "|s");
+                    if (tile == null) continue;
+                    bool has = tile.Available(hub);
+                    var it = Menus.Item(gi, tile.Title + (has ? "" : " (this PC doesn't report it)"), () =>
+                    {
+                        l.Add(key + (key.StartsWith("gauge:") ? "|s" : "|w"));
+                        Changed();
+                    });
+                    it.Enabled = has;
+                    n++;
+                }
+                if (n == 0) { var none = Menus.Item(gi, "All of them are on the dashboard", null); none.Enabled = false; }
+            }
+            var pin = Menus.Item(add, "Any sensor…", () => { if (SensorClicked != null) SensorClicked(null); });
+            pin.ToolTipText = "Opens Sensors: pick a sensor and click Pin to dashboard.";
+            m.Items.Add(new ToolStripSeparator());
+            Menus.Item(m, "Reset dashboard layout", () =>
+            {
+                if (MessageBox.Show(FindForm(), "Put every tile back to where it started? Pinned sensors are removed too.", "Vitals", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                l.Clear(); Changed();
+            });
+            m.Show(this, at);
         }
 
-        void AddGauge(List<GaugeTile> list, Role r, string label, bool placeholder)
+        void Changed()
         {
-            var s = hub.Pick(r);
-            if (s == null && !placeholder) return;
-            var t = new GaugeTile(); t.Role = r; t.Label = label; t.Target = s;
-            list.Add(t);
+            layoutVersion = -1;
+            Invalidate();
+            if (LayoutChanged != null) LayoutChanged(this, EventArgs.Empty);
         }
-
-        static void Add(List<Series> l, Sensor s, Color c, int axis, string label) { if (s != null) l.Add(new Series(s, c, axis, label)); }
 
         // ---- painting ----
 
@@ -229,12 +379,29 @@ namespace Vitals
             Draw.Setup(g);
             g.TranslateTransform(0, -scroll);
             var clip = new RectangleF(e.ClipRectangle.X, e.ClipRectangle.Y + scroll, e.ClipRectangle.Width, e.ClipRectangle.Height);
+
+            if (!banner.IsEmpty && banner.IntersectsWith(clip)) PaintBanner(g);
+            if (tiles.Count == 0 && hub.Sensors.Count > 0)
+                Draw.Text(g, "No tiles. Right-click here and choose Add tile.", Theme.Font(13), Theme.Text3, pad, (banner.IsEmpty ? pad : banner.Bottom + gap) + Theme.F(10), 0);
+
             foreach (var t in tiles)
             {
-                if (!t.R.IntersectsWith(clip)) continue;
-                var state = g.Save();
-                t.Paint(g, this);
-                g.Restore(state);
+                if (t == open || t == drag || !t.R.IntersectsWith(clip)) continue;
+                PaintTile(g, t, t.R, false);
+            }
+            if (dragging && drag != null)
+            {
+                // where it will go, then the tile under the mouse
+                using (var p = Theme.Round(drag.R, Theme.F(12))) using (var pen = new Pen(Theme.A(Theme.Accent, 140), Theme.F(1.5f)) { DashStyle = DashStyle.Dash }) g.DrawPath(pen, p);
+                var r = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, drag.R.Width, drag.R.Height);
+                Shadow(g, r);
+                PaintTile(g, drag, r, false);
+            }
+            if (open != null)
+            {
+                var r = CurrentOpenRect();
+                Shadow(g, r);
+                PaintTile(g, open, r, openT > 0.55f);
             }
             g.ResetTransform();
             if (contentHeight > Height)
@@ -245,137 +412,500 @@ namespace Vitals
             }
         }
 
-        static void Title(Graphics g, RectangleF r, string title, string right)
+        void PaintTile(Graphics g, Tile t, RectangleF r, bool opened)
         {
-            Draw.Text(g, title, Theme.Bold(14), Theme.Text, r.X + Theme.F(16), r.Y + Theme.F(13), 0);
-            if (!string.IsNullOrEmpty(right)) Draw.Text(g, right, Theme.Font(12), Theme.Text3, r.Right - Theme.F(16), r.Y + Theme.F(15), 2);
+            var st = g.Save();
+            bool hv = t == hover || t == open;
+            Draw.Card(g, r, hv ? Theme.Mix(Theme.Panel, Theme.Hover, 0.3f) : Theme.Panel);
+            using (var p = Theme.Round(r, Theme.F(12))) g.SetClip(p, CombineMode.Intersect);
+            try { t.Paint(g, this, r, opened); }
+            finally { g.Restore(st); }
+            if (hv)
+                using (var p = Theme.Round(r, Theme.F(12))) using (var pen = new Pen(Theme.A(Theme.Accent, t == open ? (int)(70 + 80 * openT) : 60), Theme.F(1.2f))) g.DrawPath(pen, p);
         }
 
-        sealed class BannerTile : Tile
+        static void Shadow(Graphics g, RectangleF r)
         {
-            public override void Paint(Graphics g, Dashboard d)
+            for (int i = 4; i >= 1; i--)
             {
-                Draw.Card(g, R, d.hoverTile == this ? Theme.Hover : Theme.Panel);
-                Draw.Dot(g, R.X + Theme.F(22), R.Y + R.Height / 2, Theme.F(5), Theme.Warn);
-                Draw.TextFit(g, "Libre Hardware Monitor isn't sending data, so temperatures, fans and power are missing.", Theme.Bold(13.5f), Theme.Text, R.X + Theme.F(38), R.Y + Theme.F(13), R.Width - Theme.F(60), 0);
-                Draw.TextFit(g, "Start Libre Hardware Monitor, then in its menu click Options › Remote Web Server › Run. Click here for the setup steps.", Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(38), R.Y + Theme.F(36), R.Width - Theme.F(60), 0);
+                var s = RectangleF.Inflate(r, Theme.F(i * 3), Theme.F(i * 3));
+                s.Offset(0, Theme.F(i * 2));
+                Draw.FillRound(g, s, Theme.F(12 + i * 3), Color.FromArgb(18, 0, 0, 0));
             }
         }
 
-        sealed class TitleTile : Tile
+        void PaintBanner(Graphics g)
         {
-            readonly string text;
-            public TitleTile(string t) { text = t; }
-            public override void Paint(Graphics g, Dashboard d) { Draw.Text(g, text, Theme.Bold(14), Theme.Text2, R.X + Theme.F(4), R.Y + Theme.F(4), 0); }
+            var R = banner;
+            Draw.Card(g, R, Theme.Panel);
+            Draw.Dot(g, R.X + Theme.F(22), R.Y + R.Height / 2, Theme.F(5), Theme.Warn);
+            string head, sub;
+            if (hub.IsRemote)
+            {
+                head = "Can't read " + hub.Remote.Host + " right now.";
+                sub = hub.SourceError ?? "Trying again every few seconds.";
+            }
+            else
+            {
+                head = "Libre Hardware Monitor isn't sending data, so temperatures, fans and power are missing.";
+                sub = "Start Libre Hardware Monitor, then in its menu click Options › Remote Web Server › Run. Click here for the setup steps.";
+            }
+            Draw.TextFit(g, head, Theme.Bold(13.5f), Theme.Text, R.X + Theme.F(38), R.Y + Theme.F(13), R.Width - Theme.F(60), 0);
+            Draw.TextFit(g, sub, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(38), R.Y + Theme.F(36), R.Width - Theme.F(60), 0);
         }
+
+        // ---- shared helpers ----
+
+        static void Title(Graphics g, RectangleF r, string title, string right)
+        {
+            Draw.TextFit(g, title, Theme.Bold(13.5f), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(11), r.Width - Theme.F(28) - (right == null ? 0 : Draw.Measure(g, right, Theme.Font(12)).Width + Theme.F(8)), 0);
+            if (!string.IsNullOrEmpty(right)) Draw.Text(g, right, Theme.Font(12), Theme.Text3, r.Right - Theme.F(14), r.Y + Theme.F(13), 2);
+        }
+
+        /// <summary>Lowest, average and highest over the chosen time range.</summary>
+        static void Stats(Hub hub, Sensor s, double seconds, out float lo, out float avg, out float hi)
+        {
+            lo = hi = avg = float.NaN;
+            if (s == null || hub.Count == 0) return;
+            double now = hub.Times[hub.Head], sum = 0; int n = 0;
+            for (int k = 0; k < hub.Count; k++)
+            {
+                int i = hub.Slot(k);
+                if (now - hub.Times[i] > seconds) break;
+                float v = s.Hist[i];
+                if (float.IsNaN(v) || float.IsInfinity(v)) continue;
+                if (float.IsNaN(lo) || v < lo) lo = v;
+                if (float.IsNaN(hi) || v > hi) hi = v;
+                sum += v; n++;
+            }
+            if (n > 0) avg = (float)(sum / n);
+        }
+
+        /// <summary>A row of "label value" pairs; returns the height used.</summary>
+        static float Pairs(Graphics g, float x, float y, float w, List<KeyValuePair<string, string>> items, int perRow)
+        {
+            if (items.Count == 0) return 0;
+            float cw = w / perRow, rh = Theme.F(38);
+            for (int i = 0; i < items.Count; i++)
+            {
+                float cx = x + (i % perRow) * cw, cy = y + (i / perRow) * rh;
+                Draw.TextFit(g, items[i].Key, Theme.Font(11), Theme.Text3, cx, cy, cw - Theme.F(8), 0);
+                Draw.TextFit(g, items[i].Value, Theme.Bold(13), Theme.Text, cx, cy + Theme.F(15), cw - Theme.F(8), 0);
+            }
+            return ((items.Count + perRow - 1) / perRow) * rh;
+        }
+
+        static void AddPick(List<KeyValuePair<string, string>> l, Hub hub, Role r, string label)
+        {
+            var s = hub.Pick(r);
+            if (s != null && (s.Text != null || !float.IsNaN(s.Value))) l.Add(new KeyValuePair<string, string>(label, Units.Format(s)));
+        }
+
+        static double BytesOf(Sensor s)
+        {
+            if (s == null || float.IsNaN(s.Value)) return double.NaN;
+            if (s.Type == SensorType.Data) return s.Value * 1073741824.0;
+            if (s.Type == SensorType.SmallData) return s.Value * 1048576.0;
+            return s.Value;
+        }
+
+        static Color ColorFor(Sensor s)
+        {
+            if (s == null) return Theme.Accent;
+            if (s.Type == SensorType.Temperature) return Theme.Heat(float.IsNaN(s.Value) ? 45 : s.Value);
+            return Draw.KindColor(s.Kind);
+        }
+
+        // ---- gauge tiles ----
 
         sealed class GaugeTile : Tile
         {
-            public Role Role;
-            public string Label;
-            public override void Paint(Graphics g, Dashboard d)
+            readonly Role role;
+            public GaugeTile(Role r)
             {
-                var hub = d.hub;
-                var s = hub.Pick(Role) ?? Target;
-                Target = s;
-                Draw.Card(g, R, d.hoverTile == this && s != null ? Theme.Hover : Theme.Panel);
+                role = r;
+                switch (r)
+                {
+                    case Role.CpuLoad: Title = "CPU"; break;
+                    case Role.CpuTemp: Title = "CPU temperature"; break;
+                    case Role.CpuClock: Title = "CPU clock"; break;
+                    case Role.CpuPower: Title = "CPU power"; break;
+                    case Role.GpuLoad: Title = "GPU"; break;
+                    case Role.GpuTemp: Title = "GPU temperature"; break;
+                    case Role.GpuPower: Title = "GPU power"; break;
+                    case Role.GpuMemLoad: Title = "GPU memory"; break;
+                    case Role.MemLoad: Title = "Memory"; break;
+                    case Role.DiskActive: Title = "Disk activity"; break;
+                    case Role.Battery: Title = "Battery"; break;
+                    default: Title = r.ToString(); break;
+                }
+            }
+
+            public override bool Available(Hub h)
+            {
+                var s = h.Pick(role);
+                return s != null && (!float.IsNaN(s.Value) || !float.IsNaN(s.Max));
+            }
+
+            public override Sensor Target(Hub h) { return h.Pick(role); }
+
+            public static float Frac(Sensor s, Role role, out Func<float, Color> col)
+            {
                 float v = s != null ? s.Value : float.NaN;
-                SensorType t = s != null ? s.Type : (Role == Role.CpuTemp || Role == Role.GpuTemp ? SensorType.Temperature : SensorType.Load);
-                float frac;
-                Func<float, Color> col;
-                switch (t)
+                switch (s != null ? s.Type : SensorType.Load)
                 {
                     case SensorType.Temperature:
-                        frac = (v - 20f) / 80f;
                         col = f => Theme.Heat(20f + f * 80f);
-                        break;
+                        return (v - 20f) / 80f;
                     case SensorType.Power:
                         {
-                            float scale = Math.Max(Role == Role.GpuPower ? 150 : 65, s != null && !float.IsNaN(s.Max) ? s.Max * 1.15f : 0);
+                            float scale = Math.Max(role == Role.GpuPower ? 150 : 45, s != null && !float.IsNaN(s.Max) ? s.Max * 1.15f : 0);
                             scale = (float)(Math.Ceiling(scale / 25) * 25);
-                            frac = v / scale;
                             col = f => Theme.Mix(Theme.C(0xF5D90A), Theme.C(0xFF7A45), f);
-                            break;
+                            return v / scale;
+                        }
+                    case SensorType.Clock:
+                        {
+                            float scale = (float)(Math.Ceiling(Math.Max(1000, (s != null && !float.IsNaN(s.Max) ? s.Max : 0) * 1.05f) / 500) * 500);
+                            col = f => Theme.Mix(Theme.C(0x38BDF8), Theme.C(0x9B6BFF), f);
+                            return v / scale;
                         }
                     default:
-                        frac = v / 100f;
+                        if (role == Role.Battery) { col = f => Theme.Heat(95f - f * 55f); return v / 100f; }
                         col = f => Theme.Load(f);
-                        break;
+                        return v / 100f;
                 }
-                string num, unit;
-                Units.Split(t, v, out num, out unit);
-                string sub = Sub(hub, s);
-                var box = new RectangleF(R.X + Theme.F(10), R.Y + Theme.F(12), R.Width - Theme.F(20), R.Height - Theme.F(18));
-                Draw.Gauge(g, box, float.IsNaN(v) ? float.NaN : frac, col, num, unit, Label, sub);
             }
 
             string Sub(Hub hub, Sensor s)
             {
-                if (s == null) return (Role == Role.CpuTemp || Role == Role.GpuTemp) && !hub.Lhm.Connected ? "needs Libre Hardware Monitor" : "";
-                switch (Role)
+                switch (role)
                 {
-                    case Role.CpuLoad:
-                        {
-                            var c = hub.Pick(Role.CpuClock);
-                            return c != null && !float.IsNaN(c.Value) ? Units.Format(SensorType.Clock, c.Value) : "max " + Units.Format(s.Type, s.Max);
-                        }
-                    case Role.GpuLoad:
-                        {
-                            var c = hub.Pick(Role.GpuClock);
-                            return c != null && !float.IsNaN(c.Value) ? Units.Format(SensorType.Clock, c.Value) : "max " + Units.Format(s.Type, s.Max);
-                        }
+                    case Role.CpuLoad: { var c = hub.Pick(Role.CpuClock); return c != null && !float.IsNaN(c.Value) ? Units.Format(c) : "max " + Units.Format(s.Type, s.Max); }
+                    case Role.GpuLoad: { var c = hub.Pick(Role.GpuClock); return c != null && !float.IsNaN(c.Value) ? Units.Format(c) : "max " + Units.Format(s.Type, s.Max); }
                     case Role.MemLoad:
                         {
-                            var u = hub.Pick(Role.MemUsed); var tot = hub.Pick(Role.MemTotal);
-                            if (u != null && tot != null && !float.IsNaN(u.Value) && !float.IsNaN(tot.Value))
-                                return (u.Value / 1073741824f).ToString("0.0", Units.US) + " of " + (tot.Value / 1073741824f).ToString("0", Units.US) + " GB";
+                            double u = BytesOf(hub.Pick(Role.MemUsed)), t = BytesOf(hub.Pick(Role.MemTotal));
+                            if (!double.IsNaN(u) && !double.IsNaN(t)) return (u / 1073741824).ToString("0.0", Units.US) + " of " + (t / 1073741824).ToString("0", Units.US) + " GB";
                             return "";
                         }
-                    default:
-                        return float.IsNaN(s.Max) ? "" : "max " + Units.Format(s.Type, s.Max);
+                    case Role.Battery: { var p = hub.Pick(Role.PowerState); return p != null && p.Text != null ? p.Text : ""; }
+                    default: return float.IsNaN(s.Max) ? "" : "max " + Units.Format(s.Type, s.Max);
+                }
+            }
+
+            Role[] Related()
+            {
+                switch (role)
+                {
+                    case Role.CpuLoad: return new[] { Role.CpuClock, Role.CpuTemp, Role.CpuPower, Role.Processes };
+                    case Role.CpuTemp: return new[] { Role.CpuLoad, Role.CpuPower, Role.CpuClock };
+                    case Role.CpuClock: return new[] { Role.CpuCoresAvgClock, Role.BusClock, Role.CpuLoad };
+                    case Role.CpuPower: return new[] { Role.CpuLoad, Role.CpuTemp, Role.CpuClock };
+                    case Role.GpuLoad: return new[] { Role.GpuClock, Role.GpuTemp, Role.GpuPower, Role.GpuMemLoad };
+                    case Role.GpuTemp: return new[] { Role.GpuLoad, Role.GpuPower, Role.GpuClock };
+                    case Role.GpuPower: return new[] { Role.GpuLoad, Role.GpuTemp, Role.GpuClock };
+                    case Role.GpuMemLoad: return new[] { Role.GpuMemClock, Role.GpuLoad };
+                    case Role.MemLoad: return new[] { Role.MemUsed, Role.Commit, Role.Cached, Role.Kernel };
+                    case Role.DiskActive: return new[] { Role.DiskRead, Role.DiskWrite };
+                    case Role.Battery: return new[] { Role.BatteryTime, Role.BatteryRate, Role.BatteryWear, Role.BatteryVoltage };
+                    default: return new Role[0];
+                }
+            }
+
+            static string Label(Role r)
+            {
+                switch (r)
+                {
+                    case Role.CpuClock: return "Clock"; case Role.CpuTemp: case Role.GpuTemp: return "Temperature";
+                    case Role.CpuPower: case Role.GpuPower: return "Power"; case Role.Processes: return "Processes";
+                    case Role.CpuLoad: case Role.GpuLoad: return "Load"; case Role.CpuCoresAvgClock: return "Cores average";
+                    case Role.BusClock: return "Bus"; case Role.GpuClock: return "Core clock"; case Role.GpuMemLoad: return "Memory";
+                    case Role.GpuMemClock: return "Memory clock"; case Role.MemUsed: return "In use"; case Role.Commit: return "Committed";
+                    case Role.Cached: return "Cached"; case Role.Kernel: return "Kernel"; case Role.DiskRead: return "Read"; case Role.DiskWrite: return "Write";
+                    case Role.BatteryTime: return "Time left"; case Role.BatteryRate: return "Charge rate"; case Role.BatteryWear: return "Wear";
+                    case Role.BatteryVoltage: return "Voltage";
+                    default: return r.ToString();
+                }
+            }
+
+            public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
+            {
+                var hub = d.hub;
+                var s = hub.Pick(role);
+                Func<float, Color> col;
+                float frac = Frac(s, role, out col);
+                float v = s != null ? s.Value : float.NaN;
+                string num, unit;
+                Units.Split(s != null ? s.Type : SensorType.Load, v, out num, out unit);
+                bool wide = r.Width > r.Height * 1.35f;
+                bool tall = r.Height > r.Width * 1.35f;
+                if (!wide && !tall && !opened)
+                {
+                    Draw.Gauge(g, new RectangleF(r.X + Theme.F(8), r.Y + Theme.F(10), r.Width - Theme.F(16), r.Height - Theme.F(14)), float.IsNaN(v) ? float.NaN : frac, col, num, unit, Title, s != null ? Sub(hub, s) : "");
+                    return;
+                }
+                // gauge on the left (or top), details beside it
+                RectangleF gr, rest;
+                if (tall) { float gh = Math.Min(r.Width, r.Height * 0.55f); gr = new RectangleF(r.X, r.Y + Theme.F(6), r.Width, gh); rest = new RectangleF(r.X, gr.Bottom, r.Width, r.Bottom - gr.Bottom); }
+                else { float gw = Math.Min(r.Height * 0.78f, r.Width * 0.4f); gr = new RectangleF(r.X + Theme.F(4), r.Y + Theme.F(8), gw, r.Height - Theme.F(12)); rest = new RectangleF(gr.Right, r.Y, r.Right - gr.Right, r.Height); }
+                Draw.Gauge(g, new RectangleF(gr.X + Theme.F(6), gr.Y + Theme.F(4), gr.Width - Theme.F(12), gr.Height - Theme.F(8)), float.IsNaN(v) ? float.NaN : frac, col, num, unit, Title, s != null ? Sub(hub, s) : "");
+                float x = rest.X + Theme.F(12), w = rest.Width - Theme.F(26), y = rest.Y + Theme.F(14);
+                float lo, avg, hi;
+                Stats(hub, s, d.RangeSeconds, out lo, out avg, out hi);
+                var items = new List<KeyValuePair<string, string>>
+                {
+                    new KeyValuePair<string, string>("Lowest", Units.Format(s.Type, lo)),
+                    new KeyValuePair<string, string>("Average", Units.Format(s.Type, avg)),
+                    new KeyValuePair<string, string>("Highest", Units.Format(s.Type, hi))
+                };
+                y += Pairs(g, x, y, w, items, 3) + Theme.F(2);
+                var rel = new List<KeyValuePair<string, string>>();
+                foreach (var rr in Related()) AddPick(rel, hub, rr, Label(rr));
+                int perRow = w > Theme.F(300) ? 3 : 2;
+                float relH = Math.Min(rest.Bottom - y - Theme.F(60), Theme.F(38) * ((rel.Count + perRow - 1) / perRow));
+                if (relH >= Theme.F(38))
+                {
+                    int fit = (int)(relH / Theme.F(38)) * perRow;
+                    if (rel.Count > fit) rel.RemoveRange(fit, rel.Count - fit);
+                    y += Pairs(g, x, y, w, rel, perRow) + Theme.F(2);
+                }
+                float ch = rest.Bottom - y - Theme.F(10);
+                if (ch > Theme.F(40))
+                {
+                    if (opened && ch > Theme.F(90))
+                        Draw.Chart(g, new RectangleF(x - Theme.F(4), y, w + Theme.F(8), ch), hub, new List<Series> { new Series(s, col(Math.Max(0, Math.Min(1, frac))), 0, Title) { Fill = hub.Cfg.chartFill } }, d.RangeSeconds, d.chartState, false);
+                    else
+                        Draw.Spark(g, new RectangleF(x, y + Theme.F(4), w, ch - Theme.F(4)), hub, s, d.RangeSeconds, col(Math.Max(0, Math.Min(1, frac))));
                 }
             }
         }
+
+        // ---- chart tiles ----
 
         sealed class ChartTile : Tile
         {
-            readonly string title;
-            readonly List<Series> series;
-            public ChartTile(string t, List<Series> s, Sensor target) { title = t; series = s; Target = target; }
-            public override void Paint(Graphics g, Dashboard d)
+            readonly Func<Hub, List<Series>> series;
+            ChartTile(string title, Func<Hub, List<Series>> f) { Title = title; series = f; }
+
+            static void Add(List<Series> l, Sensor s, Color c, int axis, string label) { if (s != null) l.Add(new Series(s, c, axis, label)); }
+
+            public static ChartTile Make(string id)
             {
-                Draw.Card(g, R, Theme.Panel);
-                Title(g, R, title, null);
-                var cr = new RectangleF(R.X + Theme.F(12), R.Y + Theme.F(40), R.Width - Theme.F(24), R.Height - Theme.F(48));
-                // legend on the title line, right of the title
-                float lx = R.X + Theme.F(16) + Draw.Measure(g, title, Theme.Bold(14)).Width + Theme.F(18);
-                var lf = Theme.Font(12); var vf = Theme.Bold(12);
-                foreach (var se in series)
+                switch (id)
                 {
-                    float need = Draw.Measure(g, se.Label + "  " + Units.Format(se.S.Type, se.S.Value), vf).Width + Theme.F(30);
-                    if (lx + need > R.Right - Theme.F(10)) break;
-                    Draw.Dot(g, lx + Theme.F(4), R.Y + Theme.F(22), Theme.F(3.5f), se.Color);
-                    lx += Theme.F(12);
-                    lx += Draw.Text(g, se.Label, lf, Theme.Text2, lx, R.Y + Theme.F(14), 0) + Theme.F(5);
-                    lx += Draw.Text(g, Units.Format(se.S.Type, se.S.Value), vf, Theme.Text, lx, R.Y + Theme.F(14), 0) + Theme.F(16);
+                    case "cpu": return new ChartTile("Processor", h => { var l = new List<Series>(); Add(l, h.Pick(Role.CpuLoad), Theme.Cpu, 0, "Load"); Add(l, h.Pick(Role.CpuTemp), Theme.CpuTemp, 1, "Temperature"); return l; });
+                    case "gpu": return new ChartTile("Graphics", h =>
+                    {
+                        var l = new List<Series>(); Add(l, h.Pick(Role.GpuLoad), Theme.Gpu, 0, "Load");
+                        if (h.Pick(Role.GpuTemp) != null) Add(l, h.Pick(Role.GpuTemp), Theme.GpuTemp, 1, "Temperature");
+                        else Add(l, h.Pick(Role.GpuPower), Theme.Power, 1, "Power");      // integrated graphics have no temperature
+                        return l;
+                    });
+                    case "net": return new ChartTile("Network", h => { var l = new List<Series>(); Add(l, h.Pick(Role.NetDown), Theme.NetDown, 0, "Download"); Add(l, h.Pick(Role.NetUp), Theme.NetUp, 0, "Upload"); return l; });
+                    case "disk": return new ChartTile("Disks", h => { var l = new List<Series>(); Add(l, h.Pick(Role.DiskRead), Theme.DiskRead, 0, "Read"); Add(l, h.Pick(Role.DiskWrite), Theme.DiskWrite, 0, "Write"); return l; });
+                    case "mem": return new ChartTile("Memory", h => { var l = new List<Series>(); Add(l, h.Pick(Role.MemLoad), Theme.Mem, 0, "Memory"); Add(l, h.Pick(Role.GpuMemLoad), Theme.Gpu, 0, "GPU memory"); return l; });
+                    case "power": return new ChartTile("Power", h => { var l = new List<Series>(); Add(l, h.Pick(Role.CpuPower), Theme.Power, 0, "CPU"); Add(l, h.Pick(Role.GpuPower), Theme.GpuTemp, 0, "GPU"); Add(l, h.Pick(Role.BatteryRate), Theme.Good, 0, "Battery"); return l; });
+                    case "clocks": return new ChartTile("Clock speeds", h =>
+                    {
+                        var l = new List<Series>(); Add(l, h.Pick(Role.CpuClock) ?? h.Pick(Role.CpuCoresAvgClock), Theme.Cpu, 0, "CPU");
+                        Add(l, h.Pick(Role.GpuClock), Theme.Gpu, 0, "GPU"); return l;
+                    });
                 }
-                var st = d.hoverTile == this ? d.chartState : null;
-                Draw.Chart(g, cr, d.hub, series, d.RangeSeconds, st, false);
+                return null;
+            }
+
+            public override bool Available(Hub h) { var l = series(h); return l.Count > 0; }
+            public override Sensor Target(Hub h) { var l = series(h); return l.Count > 0 ? l[0].S : null; }
+
+            public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
+            {
+                var hub = d.hub;
+                var list = series(hub);
+                if (list.Count == 0) return;
+                foreach (var se in list) se.Fill = hub.Cfg.chartFill;
+                bool small = r.Width < Theme.F(230);
+                if (small)
+                {
+                    // title, the main value, a sparkline
+                    Title(g, r, Title, null);
+                    var s = list[0].S;
+                    string num, unit; Units.Split(s.Type, s.Value, out num, out unit);
+                    float w = Draw.Text(g, num, Theme.Bold(24), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(34), 0);
+                    Draw.Text(g, unit, Theme.Font(12), Theme.Text2, r.X + Theme.F(17) + w, r.Y + Theme.F(47), 0);
+                    if (list.Count > 1) Draw.TextFit(g, list[1].Label + " " + Units.Format(list[1].S), Theme.Font(11.5f), Theme.Text3, r.X + Theme.F(14), r.Y + Theme.F(70), r.Width - Theme.F(28), 0);
+                    Draw.Spark(g, new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(92), r.Width - Theme.F(20), r.Bottom - r.Y - Theme.F(102)), hub, s, d.RangeSeconds, list[0].Color);
+                    return;
+                }
+                Title(g, r, Title, null);
+                // legend after the title
+                float lx = r.X + Theme.F(14) + Draw.Measure(g, Title, Theme.Bold(13.5f)).Width + Theme.F(16);
+                var lf = Theme.Font(12); var vf = Theme.Bold(12);
+                foreach (var se in list)
+                {
+                    float need = Draw.Measure(g, se.Label + "  " + Units.Format(se.S), vf).Width + Theme.F(30);
+                    if (lx + need > r.Right - Theme.F(10)) break;
+                    Draw.Dot(g, lx + Theme.F(4), r.Y + Theme.F(20), Theme.F(3.5f), se.Color);
+                    lx += Theme.F(12);
+                    lx += Draw.Text(g, se.Label, lf, Theme.Text2, lx, r.Y + Theme.F(12), 0) + Theme.F(5);
+                    lx += Draw.Text(g, Units.Format(se.S), vf, Theme.Text, lx, r.Y + Theme.F(12), 0) + Theme.F(16);
+                }
+                float bottom = r.Bottom - Theme.F(8);
+                if (opened)
+                {
+                    // lowest / average / highest of each line
+                    var items = new List<KeyValuePair<string, string>>();
+                    foreach (var se in list)
+                    {
+                        float lo, avg, hi; Stats(hub, se.S, d.RangeSeconds, out lo, out avg, out hi);
+                        items.Add(new KeyValuePair<string, string>(se.Label + " average", Units.Format(se.S.Type, avg)));
+                        items.Add(new KeyValuePair<string, string>(se.Label + " highest", Units.Format(se.S.Type, hi)));
+                    }
+                    int per = Math.Min(4, items.Count);
+                    float h = Theme.F(38) * ((items.Count + per - 1) / per);
+                    Pairs(g, r.X + Theme.F(16), r.Bottom - h - Theme.F(8), r.Width - Theme.F(32), items, per);
+                    bottom = r.Bottom - h - Theme.F(14);
+                }
+                var cr = new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(38), r.Width - Theme.F(20), bottom - r.Y - Theme.F(38));
+                Draw.Chart(g, cr, hub, list, d.RangeSeconds, d.hover == this || d.open == this ? d.chartState : null, false);
             }
         }
 
-        sealed class CoresTile : Tile
+        // ---- sensor tiles (pinned from Sensors) ----
+
+        sealed class SensorTile : Tile
         {
-            public override void Paint(Graphics g, Dashboard d)
+            readonly string id;
+            public SensorTile(string sensorId) { id = sensorId; Title = "Sensor"; }
+            public override bool Available(Hub h) { var s = h.Get(id); if (s != null) Title = s.Name; return s != null; }
+            public override Sensor Target(Hub h) { return h.Get(id); }
+
+            public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
             {
-                var cores = d.hub.Cores;
-                Draw.Card(g, R, Theme.Panel);
-                float sum = 0; int n = 0;
-                foreach (var c in cores) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; }
-                Title(g, R, "Processor threads", cores.Count + " threads");
-                var area = new RectangleF(R.X + Theme.F(16), R.Y + Theme.F(46), R.Width - Theme.F(32), R.Height - Theme.F(78));
-                int count = cores.Count;
-                int rows = count > 48 ? 2 : 1;
+                var hub = d.hub;
+                var s = hub.Get(id);
+                if (s == null) return;
+                Color c = ColorFor(s);
+                Draw.TextFit(g, s.Name, Theme.Bold(13), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(11), r.Width - Theme.F(28), 0);
+                Draw.TextFit(g, s.HardwareName, Theme.Font(11), Theme.Text3, r.X + Theme.F(14), r.Y + Theme.F(29), r.Width - Theme.F(28), 0);
+                string num, unit;
+                if (s.Text != null) { num = s.Text; unit = ""; } else Units.Split(s.Type, s.Value, out num, out unit);
+                var nf = Theme.Bold(r.Width < Theme.F(230) ? 24 : 28);
+                float w = Draw.Text(g, num, nf, float.IsNaN(s.Value) && s.Text == null ? Theme.Text3 : Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(50), 0);
+                Draw.Text(g, unit, Theme.Font(12.5f), Theme.Text2, r.X + Theme.F(17) + w, r.Y + Theme.F(50) + Draw.Measure(g, num, nf).Height - Theme.F(20), 0);
+                float y = r.Y + Theme.F(94);
+                bool roomy = r.Width >= Theme.F(300) || opened;
+                if (roomy && r.Height > Theme.F(170))
+                {
+                    float lo, avg, hi; Stats(hub, s, d.RangeSeconds, out lo, out avg, out hi);
+                    var items = new List<KeyValuePair<string, string>>
+                    {
+                        new KeyValuePair<string, string>("Lowest", Units.Format(s.Type, lo)),
+                        new KeyValuePair<string, string>("Average", Units.Format(s.Type, avg)),
+                        new KeyValuePair<string, string>("Highest", Units.Format(s.Type, hi))
+                    };
+                    y += Pairs(g, r.X + Theme.F(14), y, r.Width - Theme.F(28), items, 3);
+                }
+                float ch = r.Bottom - y - Theme.F(10);
+                if (ch < Theme.F(24))
+                {
+                    // small and short: the sparkline goes beside the number
+                    Draw.Spark(g, new RectangleF(r.X + r.Width * 0.55f, r.Y + Theme.F(52), r.Width * 0.45f - Theme.F(14), r.Height - Theme.F(62)), hub, s, d.RangeSeconds, c);
+                    return;
+                }
+                if (roomy && ch > Theme.F(90))
+                    Draw.Chart(g, new RectangleF(r.X + Theme.F(8), y, r.Width - Theme.F(16), ch), hub, new List<Series> { new Series(s, c, 0, s.Name) { Fill = hub.Cfg.chartFill } }, d.RangeSeconds, d.chartState, false);
+                else
+                    Draw.Spark(g, new RectangleF(r.X + Theme.F(12), y, r.Width - Theme.F(24), ch), hub, s, d.RangeSeconds, c);
+            }
+        }
+
+        // ---- cards ----
+
+        sealed class CardTile : Tile
+        {
+            readonly string kind;
+            CardTile(string k, string title) { kind = k; Title = title; }
+
+            public static CardTile Make(string k)
+            {
+                switch (k)
+                {
+                    case "threads": return new CardTile(k, "Processor threads");
+                    case "coreclocks": return new CardTile(k, "Core clocks");
+                    case "fans": return new CardTile(k, "Fans");
+                    case "drives": return new CardTile(k, "Drives");
+                    case "health": return new CardTile(k, "Drive health");
+                    case "nics": return new CardTile(k, "Network adapters");
+                    case "memory": return new CardTile(k, "Memory details");
+                    case "battery": return new CardTile(k, "Battery");
+                    case "system": return new CardTile(k, "System");
+                }
+                return null;
+            }
+
+            public override bool Available(Hub h)
+            {
+                switch (kind)
+                {
+                    case "threads": return h.Cores.Count > 0;
+                    case "coreclocks": return h.CoreClocks.Count > 0;
+                    case "fans": return h.Fans.Count > 0;
+                    case "drives": return h.Drives.Count > 0;
+                    case "health": return h.StorageHw.Count > 0;
+                    case "nics": return h.NicHw.Count > 0;
+                    case "memory": return h.Pick(Role.MemUsed) != null || h.Pick(Role.MemLoad) != null;
+                    case "battery": return h.Pick(Role.Battery) != null;
+                    default: return true;
+                }
+            }
+
+            public override Sensor Target(Hub h)
+            {
+                switch (kind)
+                {
+                    case "threads": return h.Pick(Role.CpuLoad);
+                    case "coreclocks": return h.Pick(Role.CpuClock) ?? (h.CoreClocks.Count > 0 ? h.CoreClocks[0] : null);
+                    case "fans": return h.Fans.Count > 0 ? h.Fans[0] : null;
+                    case "battery": return h.Pick(Role.Battery);
+                    case "memory": return h.Pick(Role.MemLoad);
+                    default: return null;
+                }
+            }
+
+            public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
+            {
+                switch (kind)
+                {
+                    case "threads": Bars(g, d, r, "Processor threads", d.hub.Cores, SensorType.Load); break;
+                    case "coreclocks": Bars(g, d, r, "Core clocks", d.hub.CoreClocks, SensorType.Clock); break;
+                    case "fans": Fans(g, d, r); break;
+                    case "drives": Drives(g, d, r); break;
+                    case "health": Health(g, d, r); break;
+                    case "nics": Nics(g, d, r); break;
+                    case "memory": Memory(g, d, r); break;
+                    case "battery": Battery(g, d, r); break;
+                    default: SystemCard(g, d, r); break;
+                }
+            }
+
+            /// <summary>One bar per core: load (0–100 %) or clock (up to the fastest seen).</summary>
+            static void Bars(Graphics g, Dashboard d, RectangleF R, string title, List<Sensor> items, SensorType type)
+            {
+                var hub = d.hub;
+                int count = items.Count;
+                float sum = 0, top = 0; int n = 0;
+                foreach (var c in items) { if (!float.IsNaN(c.Value)) { sum += c.Value; n++; } if (!float.IsNaN(c.Max)) top = Math.Max(top, c.Max); }
+                string right = type == SensorType.Load ? count + " threads" : (n > 0 ? "average " + Units.Format(SensorType.Clock, sum / n) : "");
+                Title(g, R, title, right);
+                if (type == SensorType.Clock)
+                {
+                    var bus = hub.Pick(Role.BusClock);
+                    if (bus != null && !float.IsNaN(bus.Value) && R.Height > Theme.F(150)) right = null;
+                }
+                top = Math.Max(top, type == SensorType.Clock ? 1000 : 100);
+                var area = new RectangleF(R.X + Theme.F(14), R.Y + Theme.F(42), R.Width - Theme.F(28), R.Height - Theme.F(70));
+                int rows = count > 48 && area.Height > Theme.F(90) ? 2 : 1;
                 int perRow = (count + rows - 1) / rows;
                 float rh = (area.Height - Theme.F(8) * (rows - 1)) / rows;
                 float bw = area.Width / Math.Max(1, perRow);
@@ -383,149 +913,239 @@ namespace Vitals
                 for (int i = 0; i < count; i++)
                 {
                     int row = i / perRow, col = i % perRow;
-                    float v = cores[i].Value;
-                    float frac = float.IsNaN(v) ? 0 : Math.Max(0, Math.Min(1, v / 100f));
+                    float v = items[i].Value;
+                    float frac = float.IsNaN(v) ? 0 : Math.Max(0, Math.Min(1, v / top));
                     var slot = new RectangleF(area.X + col * bw + (bw - inner) / 2, area.Y + row * (rh + Theme.F(8)), inner, rh);
                     Draw.FillRound(g, slot, Math.Min(inner / 2, Theme.F(3)), Theme.Panel2);
                     float h = Math.Max(frac > 0 ? Theme.F(2) : 0, slot.Height * frac);
-                    if (h > 0) Draw.FillRound(g, new RectangleF(slot.X, slot.Bottom - h, slot.Width, h), Math.Min(inner / 2, Theme.F(3)), Theme.Load(frac));
+                    Color c = type == SensorType.Load ? Theme.Load(frac) : Theme.Mix(Theme.C(0x38BDF8), Theme.C(0x9B6BFF), frac);
+                    if (h > 0) Draw.FillRound(g, new RectangleF(slot.X, slot.Bottom - h, slot.Width, h), Math.Min(inner / 2, Theme.F(3)), c);
                 }
-                string avg = n > 0 ? "average " + (sum / n).ToString("0", Units.US) + "%" : "";
-                Draw.Text(g, avg, Theme.Font(12), Theme.Text3, R.X + Theme.F(16), R.Bottom - Theme.F(20), 0);
-                // tooltip for the bar under the mouse
+                string foot = type == SensorType.Load ? (n > 0 ? "average " + (sum / n).ToString("0", Units.US) + "%" : "") : "";
+                if (type == SensorType.Clock) { var bus = hub.Pick(Role.BusClock); if (bus != null && !float.IsNaN(bus.Value)) foot = "bus " + Units.Format(bus); }
+                Draw.Text(g, foot, Theme.Font(12), Theme.Text3, R.X + Theme.F(14), R.Bottom - Theme.F(22), 0);
                 Point m = d.mouse;
-                if (d.hoverTile == this && m.X >= area.X && m.X < area.Right)
+                float my = m.Y + d.scroll;
+                if ((d.hover == null || d.hover.R.Contains(new PointF(m.X, my)) || d.open != null) && m.X >= area.X && m.X < area.Right && my >= area.Y && my <= area.Bottom)
                 {
                     int col = (int)((m.X - area.X) / bw);
-                    int row = rows == 2 && m.Y + d.scroll > area.Y + rh + Theme.F(4) ? 1 : 0;
+                    int row = rows == 2 && my > area.Y + rh + Theme.F(4) ? 1 : 0;
                     int i = row * perRow + col;
                     if (i >= 0 && i < count)
-                        Draw.Text(g, cores[i].Name + ": " + Units.Format(SensorType.Load, cores[i].Value), Theme.Bold(12), Theme.Text, R.Right - Theme.F(16), R.Bottom - Theme.F(20), 2);
+                        Draw.Text(g, items[i].Name + ": " + Units.Format(items[i]), Theme.Bold(12), Theme.Text, R.Right - Theme.F(14), R.Bottom - Theme.F(22), 2);
                 }
             }
-        }
 
-        sealed class FansTile : Tile
-        {
-            public override void Paint(Graphics g, Dashboard d)
+            static float Row(Graphics g, RectangleF R, float y, string name, string value, Color vc)
             {
-                Draw.Card(g, R, Theme.Panel);
-                var fans = d.hub.Fans;
-                Title(g, R, "Fans", fans.Count > 0 ? fans.Count + (fans.Count == 1 ? " fan" : " fans") : null);
-                float y = R.Y + Theme.F(46);
-                if (fans.Count == 0)
+                float vw = Draw.Measure(g, value, Theme.Bold(12.5f)).Width;
+                Draw.TextFit(g, name, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(14), y, R.Width - Theme.F(40) - vw, 0);
+                Draw.Text(g, value, Theme.Bold(12.5f), vc, R.Right - Theme.F(14), y, 2);
+                return y + Theme.F(22);
+            }
+
+            static void Fans(Graphics g, Dashboard d, RectangleF R)
+            {
+                var fans = new List<Sensor>(d.hub.Fans);
+                Title(g, R, "Fans", fans.Count + (fans.Count == 1 ? " fan" : " fans"));
+                fans.Sort((a, b) => (float.IsNaN(b.Value) ? -1 : b.Value).CompareTo(float.IsNaN(a.Value) ? -1 : a.Value));
+                float y = R.Y + Theme.F(42), rowH = Theme.F(32);
+                int fit = Math.Max(1, (int)((R.Bottom - Theme.F(8) - y) / rowH));
+                for (int i = 0; i < Math.Min(fit, fans.Count); i++)
                 {
-                    string msg = d.hub.Lhm.Connected ? "Libre Hardware Monitor reports no fans." : "Fan speeds come from Libre Hardware Monitor.";
-                    Draw.TextFit(g, msg, Theme.Font(12.5f), Theme.Text3, R.X + Theme.F(16), y, R.Width - Theme.F(32), 0);
-                    return;
-                }
-                float rowH = Theme.F(34);
-                int fit = (int)((R.Bottom - Theme.F(12) - y) / rowH);
-                var shown = new List<Sensor>(fans);
-                shown.Sort((a, b) => (float.IsNaN(b.Value) ? -1 : b.Value).CompareTo(float.IsNaN(a.Value) ? -1 : a.Value));
-                for (int i = 0; i < Math.Min(fit, shown.Count); i++)
-                {
-                    var f = shown[i];
-                    if (i == fit - 1 && shown.Count > fit)
-                    {
-                        Draw.Text(g, "+ " + (shown.Count - fit + 1) + " more in Sensors", Theme.Font(12), Theme.Text3, R.X + Theme.F(16), y + Theme.F(4), 0);
-                        break;
-                    }
-                    string val = Units.Format(SensorType.Fan, f.Value);
-                    float vw = Draw.Measure(g, val, Theme.Bold(12.5f)).Width;
-                    Draw.TextFit(g, f.Name, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(16), y, R.Width - Theme.F(44) - vw, 0);
-                    Draw.Text(g, val, Theme.Bold(12.5f), float.IsNaN(f.Value) || f.Value <= 0 ? Theme.Text3 : Theme.Text, R.Right - Theme.F(16), y, 2);
+                    var f = fans[i];
+                    if (i == fit - 1 && fans.Count > fit) { Draw.Text(g, "+ " + (fans.Count - fit + 1) + " more", Theme.Font(12), Theme.Text3, R.X + Theme.F(14), y + Theme.F(4), 0); break; }
+                    Row(g, R, y, f.Name, Units.Format(f), float.IsNaN(f.Value) || f.Value <= 0 ? Theme.Text3 : Theme.Text);
                     float top = Math.Max(1500, float.IsNaN(f.Max) ? 0 : f.Max);
-                    Draw.Bar(g, new RectangleF(R.X + Theme.F(16), y + Theme.F(20), R.Width - Theme.F(32), Theme.F(4)), f.Value / top, Theme.C(0x5EEAD4));
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(20), R.Width - Theme.F(28), Theme.F(4)), f.Value / top, Theme.C(0x5EEAD4));
                     y += rowH;
                 }
             }
-        }
 
-        sealed class StorageTile : Tile
-        {
-            public override void Paint(Graphics g, Dashboard d)
+            static void Drives(Graphics g, Dashboard d, RectangleF R)
             {
-                Draw.Card(g, R, Theme.Panel);
                 var hub = d.hub;
-                Title(g, R, "Storage", null);
-                float y = R.Y + Theme.F(46);
-                float bottom = R.Bottom - Theme.F(12);
+                Title(g, R, "Drives", null);
+                float y = R.Y + Theme.F(42);
                 foreach (var used in hub.Drives)
                 {
-                    if (y + Theme.F(38) > bottom) break;
+                    if (y + Theme.F(34) > R.Bottom - Theme.F(4)) break;
                     string root = used.Id.Substring(0, used.Id.Length - "/used".Length);
                     var free = hub.Get(root + "/free"); var size = hub.Get(root + "/total");
                     string name = used.HardwareName.Replace("Windows · Drive ", "");
                     string right = free != null && size != null ? Units.Format(SensorType.Bytes, free.Value) + " free of " + Units.Format(SensorType.Bytes, size.Value) : "";
                     float rw = Draw.Measure(g, right, Theme.Font(12)).Width;
-                    Draw.TextFit(g, name, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(16), y, R.Width - Theme.F(44) - rw, 0);
-                    Draw.Text(g, right, Theme.Font(12), Theme.Text3, R.Right - Theme.F(16), y + Theme.F(1), 2);
+                    Draw.TextFit(g, name, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(14), y, R.Width - Theme.F(40) - rw, 0);
+                    Draw.Text(g, right, Theme.Font(12), Theme.Text3, R.Right - Theme.F(14), y + Theme.F(1), 2);
                     float frac = used.Value / 100f;
-                    Draw.Bar(g, new RectangleF(R.X + Theme.F(16), y + Theme.F(21), R.Width - Theme.F(32), Theme.F(6)), frac, frac > 0.9f ? Theme.Bad : frac > 0.75f ? Theme.Warn : Theme.DiskRead);
-                    y += Theme.F(38);
-                }
-                if (hub.StorageTemps.Count > 0 && y + Theme.F(24) < bottom)
-                {
-                    y += Theme.F(2);
-                    foreach (var t in hub.StorageTemps)
-                    {
-                        if (y + Theme.F(20) > bottom) break;
-                        string val = Units.Format(t.Type, t.Value);
-                        float vw = Draw.Measure(g, val, Theme.Bold(12.5f)).Width;
-                        Draw.TextFit(g, t.HardwareName, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(16), y, R.Width - Theme.F(44) - vw, 0);
-                        Draw.Text(g, val, Theme.Bold(12.5f), float.IsNaN(t.Value) ? Theme.Text3 : Theme.Heat(t.Value), R.Right - Theme.F(16), y, 2);
-                        y += Theme.F(22);
-                    }
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(20), R.Width - Theme.F(28), Theme.F(6)), frac, frac > 0.9f ? Theme.Bad : frac > 0.75f ? Theme.Warn : Theme.DiskRead);
+                    y += Theme.F(36);
                 }
             }
-        }
 
-        sealed class SystemTile : Tile
-        {
-            public override void Paint(Graphics g, Dashboard d)
+            /// <summary>Per drive (from Libre Hardware Monitor): temperature, life left, data written, hours on.</summary>
+            static void Health(Graphics g, Dashboard d, RectangleF R)
             {
-                Draw.Card(g, R, Theme.Panel);
                 var hub = d.hub;
-                Title(g, R, "System", null);
-                var rows = new List<KeyValuePair<string, string>>();
-                var up = hub.Pick(Role.Uptime); if (up != null) rows.Add(new KeyValuePair<string, string>("Uptime", Units.Format(SensorType.TimeSpan, up.Value)));
-                var pr = hub.Pick(Role.Processes); if (pr != null) rows.Add(new KeyValuePair<string, string>("Processes", Units.Format(SensorType.Count, pr.Value)));
-                var th = hub.Pick(Role.Threads); if (th != null) rows.Add(new KeyValuePair<string, string>("Threads", Units.Format(SensorType.Count, th.Value)));
-                var da = hub.Pick(Role.DiskActive); if (da != null) rows.Add(new KeyValuePair<string, string>("Disk active time", Units.Format(SensorType.Load, da.Value)));
-                var bat = hub.Pick(Role.Battery); if (bat != null) rows.Add(new KeyValuePair<string, string>("Battery", Units.Format(SensorType.Level, bat.Value)));
-                var cp = hub.Pick(Role.CpuPower); if (cp != null) rows.Add(new KeyValuePair<string, string>("CPU power", Units.Format(SensorType.Power, cp.Value)));
-                var gp = hub.Pick(Role.GpuPower); if (gp != null) rows.Add(new KeyValuePair<string, string>("GPU power", Units.Format(SensorType.Power, gp.Value)));
-                var gc = hub.Pick(Role.GpuClock); if (gc != null) rows.Add(new KeyValuePair<string, string>("GPU clock", Units.Format(SensorType.Clock, gc.Value)));
-                rows.Add(new KeyValuePair<string, string>("Sensors", hub.Sensors.Count.ToString(Units.US)));
-                float y = R.Y + Theme.F(46);
-                foreach (var r in rows)
+                Title(g, R, "Drive health", null);
+                float y = R.Y + Theme.F(42);
+                foreach (var hw in hub.StorageHw)
                 {
-                    if (y + Theme.F(20) > R.Bottom - Theme.F(10)) break;
-                    Draw.Text(g, r.Key, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(16), y, 0);
-                    Draw.Text(g, r.Value, Theme.Bold(12.5f), Theme.Text, R.Right - Theme.F(16), y, 2);
-                    y += Theme.F(23);
+                    if (y + Theme.F(40) > R.Bottom) break;
+                    Sensor any = null;
+                    foreach (var s in hub.Sensors) if (s.HardwareId == hw) { any = s; break; }
+                    if (any == null) continue;
+                    var temp = hub.Find(hw, SensorType.Temperature, "Composite Temperature", "Temperature", "Temperature #1");
+                    var life = hub.Find(hw, SensorType.Level, "Life", "Remaining Life");
+                    var written = hub.Find(hw, SensorType.Data, "Data Written", "Total Bytes Written");
+                    var hours = hub.Find(hw, SensorType.Factor, "Power On Hours");
+                    string tv = temp != null ? Units.Format(temp) : "";
+                    Draw.TextFit(g, any.HardwareName, Theme.Bold(12.5f), Theme.Text, R.X + Theme.F(14), y, R.Width - Theme.F(80), 0);
+                    if (temp != null) Draw.Text(g, tv, Theme.Bold(12.5f), float.IsNaN(temp.Value) ? Theme.Text3 : Theme.Heat(temp.Value), R.Right - Theme.F(14), y, 2);
+                    var parts = new List<string>();
+                    if (life != null && !float.IsNaN(life.Value)) parts.Add(life.Value.ToString("0", Units.US) + "% life left");
+                    if (written != null && !float.IsNaN(written.Value)) parts.Add(Units.Format(written) + " written");
+                    if (hours != null && !float.IsNaN(hours.Value)) parts.Add(hours.Value.ToString("#,0", Units.US) + " h on");
+                    if (parts.Count > 0) Draw.TextFit(g, string.Join(" · ", parts.ToArray()), Theme.Font(12), Theme.Text3, R.X + Theme.F(14), y + Theme.F(19), R.Width - Theme.F(28), 0);
+                    y += parts.Count > 0 ? Theme.F(44) : Theme.F(26);
                 }
+            }
+
+            static void Nics(Graphics g, Dashboard d, RectangleF R)
+            {
+                var hub = d.hub;
+                Title(g, R, "Network adapters", null);
+                float y = R.Y + Theme.F(42);
+                // adapters that moved any data first
+                var list = new List<KeyValuePair<Sensor, Sensor>>();
+                foreach (var hw in hub.NicHw)
+                {
+                    var dn = hub.Find(hw, SensorType.Throughput, "Download Speed"); var up = hub.Find(hw, SensorType.Throughput, "Upload Speed");
+                    if (dn != null || up != null) list.Add(new KeyValuePair<Sensor, Sensor>(dn, up));
+                }
+                list.Sort((a, b) => Peak(b).CompareTo(Peak(a)));
+                foreach (var kv in list)
+                {
+                    if (y + Theme.F(20) > R.Bottom - Theme.F(4)) break;
+                    var s = kv.Key ?? kv.Value;
+                    string v = "↓ " + (kv.Key != null ? Units.Format(kv.Key) : "–") + "   ↑ " + (kv.Value != null ? Units.Format(kv.Value) : "–");
+                    y = Row(g, R, y, s.HardwareName, v, Peak(kv) > 0 ? Theme.Text : Theme.Text3);
+                }
+            }
+
+            static float Peak(KeyValuePair<Sensor, Sensor> kv)
+            {
+                float a = kv.Key != null && !float.IsNaN(kv.Key.Max) ? kv.Key.Max : 0, b = kv.Value != null && !float.IsNaN(kv.Value.Max) ? kv.Value.Max : 0;
+                return a + b;
+            }
+
+            static void Memory(Graphics g, Dashboard d, RectangleF R)
+            {
+                var hub = d.hub;
+                Title(g, R, "Memory details", null);
+                double used = BytesOf(hub.Pick(Role.MemUsed)), total = BytesOf(hub.Pick(Role.MemTotal));
+                float y = R.Y + Theme.F(42);
+                if (!double.IsNaN(used) && !double.IsNaN(total) && total > 0)
+                {
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(2), R.Width - Theme.F(28), Theme.F(8)), (float)(used / total), Theme.Mem);
+                    y += Theme.F(18);
+                }
+                var items = new List<KeyValuePair<string, string>>();
+                if (!double.IsNaN(used)) items.Add(new KeyValuePair<string, string>("In use", Units.Format(SensorType.Bytes, (float)used)));
+                AddPick(items, hub, Role.MemTotal, "Installed");
+                var avail = hub.Get("win:mem/available"); if (avail != null) items.Add(new KeyValuePair<string, string>("Available", Units.Format(avail)));
+                AddPick(items, hub, Role.Commit, "Committed");
+                AddPick(items, hub, Role.CommitLimit, "Commit limit");
+                AddPick(items, hub, Role.Cached, "Cached");
+                AddPick(items, hub, Role.Kernel, "Kernel");
+                AddPick(items, hub, Role.GpuMemLoad, "GPU memory");
+                int per = R.Width > Theme.F(300) ? 3 : 2;
+                int fit = Math.Max(1, (int)((R.Bottom - y - Theme.F(4)) / Theme.F(38))) * per;
+                if (items.Count > fit) items.RemoveRange(fit, items.Count - fit);
+                Pairs(g, R.X + Theme.F(14), y, R.Width - Theme.F(28), items, per);
+            }
+
+            static void Battery(Graphics g, Dashboard d, RectangleF R)
+            {
+                var hub = d.hub;
+                var b = hub.Pick(Role.Battery);
+                var st = hub.Pick(Role.PowerState);
+                Title(g, R, "Battery", st != null ? st.Text : null);
+                float y = R.Y + Theme.F(42);
+                if (b != null)
+                {
+                    float frac = b.Value / 100f;
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(2), R.Width - Theme.F(28), Theme.F(8)), frac, Theme.Heat(95f - frac * 55f));
+                    y += Theme.F(18);
+                }
+                var items = new List<KeyValuePair<string, string>>();
+                if (b != null) items.Add(new KeyValuePair<string, string>("Charge", Units.Format(b)));
+                AddPick(items, hub, Role.BatteryTime, "Time left");
+                AddPick(items, hub, Role.BatteryRate, "Charge rate");
+                var wear = hub.Pick(Role.BatteryWear);
+                if (wear != null && !float.IsNaN(wear.Value)) items.Add(new KeyValuePair<string, string>("Wear", wear.Value.ToString("0", Units.US) + "%"));
+                var des = hub.Pick(Role.BatteryDesigned); var full = hub.Pick(Role.BatteryFull);
+                if (des != null && full != null && !float.IsNaN(des.Value) && !float.IsNaN(full.Value))
+                    items.Add(new KeyValuePair<string, string>("Capacity (Wh)", (full.Value / 1000f).ToString("0.0", Units.US) + " / " + (des.Value / 1000f).ToString("0.0", Units.US)));
+                AddPick(items, hub, Role.BatteryVoltage, "Voltage");
+                int per = R.Width > Theme.F(300) ? 3 : 2;
+                int fit = Math.Max(1, (int)((R.Bottom - y - Theme.F(4)) / Theme.F(38))) * per;
+                if (items.Count > fit) items.RemoveRange(fit, items.Count - fit);
+                Pairs(g, R.X + Theme.F(14), y, R.Width - Theme.F(28), items, per);
+            }
+
+            static void SystemCard(Graphics g, Dashboard d, RectangleF R)
+            {
+                var hub = d.hub;
+                Title(g, R, hub.IsRemote ? hub.MachineName : "System", null);
+                var items = new List<KeyValuePair<string, string>>();
+                AddPick(items, hub, Role.Uptime, "Uptime");
+                AddPick(items, hub, Role.Processes, "Processes");
+                AddPick(items, hub, Role.Threads, "Threads");
+                AddPick(items, hub, Role.Handles, "Handles");
+                AddPick(items, hub, Role.PowerPlan, "Power plan");
+                AddPick(items, hub, Role.DiskActive, "Disk active");
+                AddPick(items, hub, Role.CpuPower, "CPU power");
+                AddPick(items, hub, Role.GpuPower, "GPU power");
+                AddPick(items, hub, Role.GpuClock, "GPU clock");
+                items.Add(new KeyValuePair<string, string>("Sensors", hub.Sensors.Count.ToString(Units.US)));
+                int per = R.Width > Theme.F(300) ? 3 : 2;
+                float y = R.Y + Theme.F(42);
+                int fit = Math.Max(1, (int)((R.Bottom - y - Theme.F(4)) / Theme.F(38))) * per;
+                if (items.Count > fit) items.RemoveRange(fit, items.Count - fit);
+                Pairs(g, R.X + Theme.F(14), y, R.Width - Theme.F(28), items, per);
             }
         }
 
-        sealed class PinTile : Tile
+        // ---- for the tests ----
+
+        /// <summary>Whether a tile key names a tile this version knows.</summary>
+        public bool Knows(string key) { return Make(key + "|s") != null; }
+
+        /// <summary>The tiles shown now, in order, with where each one sits ("key@x,y,w,h" in cells).</summary>
+        public List<string> Placed(int width)
         {
-            public override void Paint(Graphics g, Dashboard d)
-            {
-                var s = Target;
-                Draw.Card(g, R, d.hoverTile == this ? Theme.Hover : Theme.Panel);
-                Draw.TextFit(g, s.Name, Theme.Bold(12.5f), Theme.Text, R.X + Theme.F(14), R.Y + Theme.F(11), R.Width - Theme.F(28), 0);
-                Draw.TextFit(g, s.HardwareName, Theme.Font(11), Theme.Text3, R.X + Theme.F(14), R.Y + Theme.F(29), R.Width - Theme.F(28), 0);
-                string num, unit;
-                Units.Split(s.Type, s.Value, out num, out unit);
-                var nf = Theme.Bold(22);
-                float w = Draw.Text(g, num, nf, float.IsNaN(s.Value) ? Theme.Text3 : Theme.Text, R.X + Theme.F(14), R.Y + Theme.F(50), 0);
-                Draw.Text(g, unit, Theme.Font(12), Theme.Text2, R.X + Theme.F(17) + w, R.Y + Theme.F(61), 0);
-                float sx = R.X + R.Width * 0.48f;
-                Color c = s.Type == SensorType.Temperature ? Theme.Heat(float.IsNaN(s.Value) ? 40 : s.Value) : Draw.KindColor(s.Kind);
-                Draw.Spark(g, new RectangleF(sx, R.Y + Theme.F(48), R.Right - sx - Theme.F(14), R.Height - Theme.F(60)), d.hub, s, d.RangeSeconds, c);
-            }
+            Width = width;
+            layoutVersion = -1;
+            DoLayout();
+            var l = new List<string>();
+            foreach (var t in tiles)
+                l.Add(t.Key + "@" + Math.Round((t.R.X - pad) / (cellW + gap)) + "," + Math.Round((t.R.Y - tiles[0].R.Y) / (cellH + gap)) + "," +
+                      Math.Round((t.R.Width + gap) / (cellW + gap)) + "," + Math.Round((t.R.Height + gap) / (cellH + gap)));
+            return l;
+        }
+
+        public void PreviewOpen(string key)
+        {
+            DoLayout();
+            foreach (var t in tiles) if (t.Key == key) { hover = open = t; openT = 1; openDir = 1; mouse = Point.Round(new PointF(t.R.X + t.R.Width * 0.7f, t.R.Y + t.R.Height * 0.5f - scroll)); break; }
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { animTimer.Dispose(); hoverTimer.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 }
