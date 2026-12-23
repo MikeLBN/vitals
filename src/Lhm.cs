@@ -18,6 +18,7 @@ namespace Vitals
         public string Version { get; private set; }
 
         DateTime nextTry = DateTime.MinValue;
+        string lastHead = "", lastType = ""; int lastStatus;
 
         public LhmClient() { Error = "Not checked yet"; }
 
@@ -48,7 +49,7 @@ namespace Vitals
                 int before = into.Count;
                 Parse(json, into);
                 SensorCount = into.Count - before;
-                if (SensorCount == 0) throw new Exception("Libre Hardware Monitor answered, but sent no sensors.");
+                if (SensorCount == 0) throw new Exception("Libre Hardware Monitor answered at " + DataUrl + ", but Vitals found no sensors in its answer. " + Answer());
                 Connected = true;
                 Error = null;
             }
@@ -73,8 +74,17 @@ namespace Vitals
                 if (we.Status == WebExceptionStatus.NameResolutionFailure) return "The address " + BaseUrl + " couldn't be found.";
                 return we.Message;
             }
-            if (ex is FormatException) return "The answer from " + BaseUrl + " isn't Libre Hardware Monitor data.";
+            if (ex is FormatException) return "The answer from " + DataUrl + " isn't Libre Hardware Monitor data. " + Answer();
             return ex.Message;
+        }
+
+        /// <summary>What came back, for the message when it can't be used: status, type and the first characters.</summary>
+        string Answer()
+        {
+            string head = lastHead.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ");
+            while (head.Contains("  ")) head = head.Replace("  ", " ");
+            if (head.Length > 140) head = head.Substring(0, 140) + "…";
+            return "(HTTP " + lastStatus + (lastType.Length > 0 ? ", " + lastType : "") + ", starts with: " + (head.Length == 0 ? "nothing" : head) + ")";
         }
 
         string Fetch(string url, int timeoutMs)
@@ -90,7 +100,13 @@ namespace Vitals
                 r.Headers["Authorization"] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(User + ":" + (Password ?? "")));
             using (var resp = (HttpWebResponse)r.GetResponse())
             using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                return rd.ReadToEnd();
+            {
+                lastStatus = (int)resp.StatusCode;
+                lastType = resp.ContentType ?? "";
+                string body = rd.ReadToEnd();
+                lastHead = body.Length > 300 ? body.Substring(0, 300) : body;
+                return body;
+            }
         }
 
         // ---- data.json ----
@@ -103,51 +119,106 @@ namespace Vitals
         {
             var root = Json.Parse(json) as Dictionary<string, object>;
             if (root == null || !root.ContainsKey("Children")) throw new FormatException("No sensor tree");
-            Walk(root, null, null, null, HardwareKind.Other, into);
+            Walk(root, 0, null, null, null, HardwareKind.Other, into);
         }
 
-        static void Walk(Dictionary<string, object> n, string hwId, string hwName, string topName, HardwareKind hwKind, List<Reading> into)
+        static List<object> Kids(Dictionary<string, object> n)
+        {
+            object ch;
+            return n.TryGetValue("Children", out ch) ? ch as List<object> : null;
+        }
+
+        static bool HasSensorChild(Dictionary<string, object> n)
+        {
+            var kids = Kids(n);
+            if (kids != null)
+                foreach (var c in kids)
+                {
+                    var d = c as Dictionary<string, object>;
+                    if (d != null && d.ContainsKey("SensorId")) return true;
+                }
+            return false;
+        }
+
+        /// <summary>Walks the tree. Depth 0 is "Sensor", depth 1 the computer; below that every node is hardware, a group of
+        /// one sensor type ("Temperatures"), or a sensor. Versions up to 0.9.4 don't mark hardware with a HardwareId, so a node
+        /// counts as hardware when it isn't a sensor and doesn't hold sensors directly; its id then comes from its sensors'
+        /// ids ("/amdcpu/0/temperature/2" belongs to "/amdcpu/0").</summary>
+        static void Walk(Dictionary<string, object> n, int depth, string hwId, string hwName, string topName, HardwareKind hwKind, List<Reading> into)
         {
             string sensorId = Json.Str(n, "SensorId");
-            if (sensorId != null && hwId != null)
+            if (sensorId != null)
             {
                 var r = new Reading();
                 r.Source = "lhm";
                 r.Id = "lhm:" + sensorId;
                 r.Name = Json.Str(n, "Text") ?? sensorId;
                 r.Type = Units.ParseType(Json.Str(n, "Type"));
-                r.HardwareId = hwId;
-                r.HardwareName = hwName;
-                r.Group = topName;
-                r.Kind = hwKind;
-                // RawValue is a number in newer builds, text such as "45,3 °C" in 0.9.6 and older; very old builds only have Value.
-                object rv;
-                if (n.TryGetValue("RawValue", out rv))
-                    r.Value = rv is double ? (float)(double)rv : rv == null ? float.NaN : Units.ParseLoose(rv as string);
-                else
-                    r.Value = Units.ParseLoose(Json.Str(n, "Value"));
                 if (r.Type == SensorType.Other) r.Type = GuessType(sensorId);
+                string ownHw = HardwareOf(sensorId);
+                r.HardwareId = hwId ?? ownHw ?? "/unknown";
+                r.HardwareName = hwName ?? topName ?? r.HardwareId;
+                r.Group = topName;
+                r.Kind = hwKind != HardwareKind.Other ? hwKind : KindOf(r.HardwareId, null);
+                // RawValue is a number in newer builds, text such as "45,3 °C" in 0.9.5 and 0.9.6; older ones only have Value
+                object rv;
+                if (n.TryGetValue("RawValue", out rv) && rv != null)
+                    r.Value = rv is double ? (float)(double)rv : Units.ParseText(rv as string, r.Type);
+                else
+                    r.Value = Units.ParseText(Json.Str(n, "Value"), r.Type);
                 // without its PawnIO driver, Libre Hardware Monitor sends exactly 0 for temperatures it can't read
                 if (r.Type == SensorType.Temperature && r.Value == 0f) r.Value = float.NaN;
                 into.Add(r);
                 return;
             }
+
             string id = Json.Str(n, "HardwareId");
-            if (id != null)
+            bool isHardware = id != null || (depth >= 2 && !HasSensorChild(n));
+            if (isHardware)
             {
-                string name = Json.Str(n, "Text") ?? id;
-                if (hwId == null) { topName = name; hwName = name; }
+                string name = Json.Str(n, "Text") ?? id ?? "Hardware";
+                if (id == null) id = FirstSensorHardware(n);
+                if (hwName == null) { topName = name; hwName = name; }
                 else hwName = topName + " › " + name;
                 hwId = id;
                 hwKind = KindOf(id, Json.Str(n, "ImageURL"));
             }
-            object ch;
-            if (n.TryGetValue("Children", out ch) && ch is List<object>)
-                foreach (var c in (List<object>)ch)
+            var kids = Kids(n);
+            if (kids != null)
+                foreach (var c in kids)
                 {
                     var d = c as Dictionary<string, object>;
-                    if (d != null) Walk(d, hwId, hwName, topName, hwKind, into);
+                    if (d != null) Walk(d, depth + 1, hwId, hwName, topName, hwKind, into);
                 }
+        }
+
+        /// <summary>"/amdcpu/0/temperature/2" -> "/amdcpu/0".</summary>
+        static string HardwareOf(string sensorId)
+        {
+            if (string.IsNullOrEmpty(sensorId)) return null;
+            int a = sensorId.LastIndexOf('/');
+            if (a <= 0) return null;
+            int b = sensorId.LastIndexOf('/', a - 1);
+            return b > 0 ? sensorId.Substring(0, b) : null;
+        }
+
+        /// <summary>The hardware id of the first sensor that sits directly in this node's own type groups.</summary>
+        static string FirstSensorHardware(Dictionary<string, object> n)
+        {
+            var kids = Kids(n);
+            if (kids == null) return null;
+            foreach (var c in kids)
+            {
+                var g = c as Dictionary<string, object>;
+                if (g == null || !HasSensorChild(g)) continue;
+                foreach (var x in Kids(g))
+                {
+                    var d = x as Dictionary<string, object>;
+                    string sid = d != null ? Json.Str(d, "SensorId") : null;
+                    if (sid != null) return HardwareOf(sid);
+                }
+            }
+            return null;
         }
 
         /// <summary>Older versions don't send "Type"; the sensor id has it ("/amdcpu/0/temperature/2").</summary>

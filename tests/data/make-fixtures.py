@@ -16,7 +16,11 @@ def sensor(hw, typ, idx, text, value, style):
     pretty = f.format(value)
     sid = "%s/%s/%d" % (hw, typ.lower(), idx)
     n = node(text, SensorId=sid, Type=typ, ImageURL="images/transparent.png")
-    if style == "old":   # 0.9.6: RawValue is text in the PC's language (Polish: decimal comma)
+    if style == "094":   # 0.9.2-0.9.4: no HardwareId, no RawValue, only Value text (Polish: decimal comma; throughput scaled)
+        if typ == "Throughput":
+            pretty = "{:.1f} KB/s".format(value / 1024) if value < 1048576 else "{:.1f} MB/s".format(value / 1048576)
+        n["Value"] = pretty.replace(".", ","); n["Min"] = n["Value"]; n["Max"] = n["Value"]
+    elif style == "old":   # 0.9.5-0.9.6: RawValue is text in the PC's language (Polish: decimal comma)
         n["Value"] = pretty.replace(".", ","); n["Min"] = n["Value"]; n["Max"] = n["Value"]
         n["RawValue"] = pretty.replace(".", ","); n["RawMin"] = n["RawValue"]; n["RawMax"] = n["RawValue"]
     else:
@@ -25,10 +29,13 @@ def sensor(hw, typ, idx, text, value, style):
     return n
 def group(text, img, items):
     return node(text, items, ImageURL="images_icon/" + img)
+STYLE = ["new"]
 def hardware(text, hwid, img, groups):
+    if STYLE[0] == "094": return node(text, groups, ImageURL="images_icon/" + img)
     return node(text, groups, HardwareId=hwid, ImageURL="images_icon/" + img)
 def build(style):
     nid[0] = 0
+    STYLE[0] = style
     S = lambda hw, t, i, n, v: sensor(hw, t, i, n, v, style)
     cpu = "/amdcpu/0"
     cpuhw = hardware("AMD Ryzen 7 5800X", cpu, "cpu.png", [
@@ -68,3 +75,4 @@ def build(style):
 d = sys.argv[1]
 json.dump(build("old"), open(d + "/lhm-0.9.6.json", "w", encoding="utf-8"), ensure_ascii=False)
 json.dump(build("new"), open(d + "/lhm-new.json", "w", encoding="utf-8"), ensure_ascii=False)
+json.dump(build("094"), open(d + "/lhm-0.9.4.json", "w", encoding="utf-8"), ensure_ascii=False)

@@ -161,6 +161,23 @@ namespace Vitals
             return float.TryParse(n, NumberStyles.Float, CultureInfo.InvariantCulture, out r) ? r : float.NaN;
         }
 
+        /// <summary>A value written as text with its unit ("45,3 °C", "113,5 °F", "1,2 MB/s") in the sensor's base unit
+        /// (°C, bytes per second …). Older Libre Hardware Monitor versions only send such text.</summary>
+        public static float ParseText(string s, SensorType t)
+        {
+            float v = ParseLoose(s);
+            if (float.IsNaN(v) || s == null) return v;
+            string u = s.ToLowerInvariant();
+            if (t == SensorType.Temperature && u.Contains("°f")) return (v - 32f) * 5f / 9f;
+            if (t == SensorType.Throughput)
+            {
+                if (u.Contains("gb/s") || u.Contains("gbps")) return v * 1073741824f;
+                if (u.Contains("mb/s") || u.Contains("mbps")) return v * 1048576f;
+                if (u.Contains("kb/s") || u.Contains("kbps")) return v * 1024f;
+            }
+            return v;
+        }
+
         public static SensorType ParseType(string s)
         {
             SensorType t;

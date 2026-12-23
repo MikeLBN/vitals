@@ -36,6 +36,8 @@ namespace Vitals
             Section("Units"); UnitTests();
             Section("data.json, 0.9.6 style (text values, decimal comma)"); LhmTests("lhm-0.9.6.json");
             Section("data.json, newer style (number values)"); LhmTests("lhm-new.json");
+            Section("data.json, 0.9.2-0.9.4 style (no hardware ids, text values only)"); LhmTests("lhm-0.9.4.json");
+            Section("A real data.json from Libre Hardware Monitor 0.9.6 on the build machine"); RealTests();
             Section("History"); HistoryTests();
             Section("Updates"); UpdateTests();
             Section("Windows counters on this machine"); WindowsTests();
@@ -108,6 +110,9 @@ namespace Vitals
             var v = list.Find(r => r.Name == "Vcore");
             Check(v != null && v.Kind == HardwareKind.SuperIO && v.HardwareName == "ASUS ROG STRIX B550-F GAMING › Nuvoton NCT6798D", "Super I/O chip under the motherboard: " + (v == null ? "-" : v.HardwareName));
             Near(v.Value, 1.304f, "voltage with three decimals");
+            var rate = list.Find(r => r.Name == "Read Rate");
+            Check(rate != null && rate.Type == SensorType.Throughput && Math.Abs(rate.Value - 1234.5f) < 60, "read rate in bytes per second: " + (rate == null ? "-" : rate.Value.ToString()));
+            Check(list.TrueForAll(r => r.HardwareName != null && !r.HardwareName.StartsWith("/") && r.HardwareId.StartsWith("/")), "every sensor has its hardware's name and id");
             var nv = list.Find(r => r.HardwareId == "/nvme/0");
             Check(nv != null && nv.Kind == HardwareKind.Storage, "NVMe drive is storage");
             var cfg = new Config();
@@ -122,6 +127,15 @@ namespace Vitals
             Check(hub.StorageTemps.Count == 1, "storage temperatures: " + hub.StorageTemps.Count);
             Check(hub.Cores.Count == 8, "CPU cores from LHM when Windows gives none: " + hub.Cores.Count);
             Check(hub.Pick(Role.CpuLoad) != null && hub.Pick(Role.CpuLoad).Name == "CPU Total", "CPU load from LHM when Windows gives none");
+        }
+
+        static void RealTests()
+        {
+            var list = Fixture("lhm-0.9.6-ci.json");
+            Check(list.Count >= 15, "sensors: " + list.Count);
+            var total = list.Find(r => r.Name == "CPU Total");
+            Check(total != null && total.Kind == HardwareKind.Cpu && !float.IsNaN(total.Value), "CPU Total with a value");
+            Check(list.Exists(r => r.Kind == HardwareKind.Memory) && list.Exists(r => r.Kind == HardwareKind.Network), "memory and network hardware");
         }
 
         static void HistoryTests()
