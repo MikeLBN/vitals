@@ -27,6 +27,7 @@ namespace Vitals
         public bool winMax = false;
         public string updateToken = "";      // DPAPI-encrypted GitHub token (the repository is private)
         public bool autoUpdateCheck = true;  // Vitals and Libre Hardware Monitor
+        public bool procSteady = false;      // Processes: rows keep their places instead of following the sort
         public string lhmExe = "";           // where Libre Hardware Monitor was last seen running (for its update check)
 
         // Portable: settings live next to Vitals.exe (any folder, a USB drive …). Only when that folder can't be written to
@@ -110,6 +111,7 @@ namespace Vitals
                 c.updateToken = Json.Str(d, "updateToken") ?? "";
                 c.autoUpdateCheck = Json.Bool(d, "autoUpdateCheck", true);
                 c.lhmExe = Json.Str(d, "lhmExe") ?? "";
+                c.procSteady = Json.Bool(d, "procSteady", false);
             }
             catch { }
             return c;
@@ -202,7 +204,7 @@ namespace Vitals
                 d["groups"] = new List<object>(groups.ToArray());
                 d["chartFill"] = chartFill; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
-                d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck; d["lhmExe"] = lhmExe;
+                d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck; d["lhmExe"] = lhmExe; d["procSteady"] = procSteady;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, Json.Write(d), new UTF8Encoding(false));

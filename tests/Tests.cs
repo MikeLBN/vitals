@@ -56,6 +56,7 @@ namespace Vitals
             Section("Dashboard groups"); GroupTests();
             Section("Empty rows and moving groups"); RowTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
+            Section("Processes: rows that don't jump around"); SteadyTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -853,6 +854,68 @@ namespace Vitals
                 { var a = kv.Value.Split(','); maxRow = Math.Max(maxRow, int.Parse(a[1]) + int.Parse(a[3])); }
             Check(int.Parse(gone["gauge:CpuTemp"].Split(',')[1]) >= maxRow && NoOverlap(dash.Placed(1400)), "they go under the other tiles, nothing overlaps");
             Check(Config.Entry("gauge:CpuLoad", 's', -1, -1, "g2") == "gauge:CpuLoad|s||g2" && Config.GroupOf("gauge:CpuLoad|s||g2") == "g2" && Config.SizeOf("gauge:CpuLoad|s||g2") == 's', "a group without a place reads back");
+        }
+
+        static Proc P(string name, int pid, float cpu) { return new Proc { Name = name, Pid = pid, Cpu = cpu, CreateTime = pid * 10, PrivateWs = 1000 * pid, Threads = 1 }; }
+
+        static string Order(ProcessesView v)
+        {
+            var l = new List<string>();
+            foreach (var r in v.RowsForTest()) if (!r.StartsWith("Section:")) l.Add(r.Substring(r.IndexOf(':') + 1));
+            return string.Join(",", l.ToArray());
+        }
+
+        static void SteadyTests()
+        {
+            var cfg = new Config();
+            var view = new ProcessesView(new Hub(cfg));
+            var a = P("a.exe", 1, 50); var b = P("b.exe", 2, 10); var c = P("c.exe", 3, 5);
+            view.TestSource = new List<Proc> { a, b, c };
+            view.BuildForTest();
+            Check(Order(view) == "a.exe,b.exe,c.exe", "live order follows CPU: " + Order(view));
+            c.Cpu = 90; b.Cpu = 1;
+            view.BuildForTest();
+            Check(Order(view) == "c.exe,a.exe,b.exe", "and moves when CPU changes: " + Order(view));
+
+            view.PointerForTest(true);
+            a.Cpu = 99;
+            view.BuildForTest();
+            Check(Order(view) == "c.exe,a.exe,b.exe", "rows hold still while the pointer is on the list: " + Order(view));
+            view.PointerForTest(false);
+            view.BuildForTest();
+            Check(Order(view) == "a.exe,c.exe,b.exe", "and sort again once it leaves: " + Order(view));
+
+            cfg.procSteady = true;
+            b.Cpu = 100; c.Cpu = 0;
+            view.BuildForTest();
+            Check(Order(view) == "a.exe,c.exe,b.exe", "Steady order keeps the places while CPU changes: " + Order(view));
+            var d = P("d.exe", 4, 99);
+            view.TestSource.Add(d);
+            view.BuildForTest();
+            Check(Order(view) == "a.exe,c.exe,b.exe,d.exe", "a new process goes to the end: " + Order(view));
+            view.TestSource.Remove(c);
+            view.BuildForTest();
+            Check(Order(view) == "a.exe,b.exe,d.exe", "an ended one just leaves its place: " + Order(view));
+            view.SortForTest(2); view.SortForTest(2);     // CPU heading clicked (twice: back to highest first)
+            Check(Order(view) == "b.exe,d.exe,a.exe", "clicking a heading sorts again: " + Order(view));
+            a.Cpu = 100;
+            view.BuildForTest();
+            Check(Order(view) == "b.exe,d.exe,a.exe", "and then holds that order: " + Order(view));
+            var a2 = P("a.exe", 5, 80);
+            view.TestSource.Add(a2);
+            view.OpenGroupForTest("a.exe");
+            Check(Order(view) == "b.exe,d.exe,a.exe×2,a.exe,a.exe", "a program that gets a second instance becomes a group in the same place: " + Order(view));
+            var back = Config.FromJson(Json.Write(Json.Parse(cfgJson(cfg))));
+            Check(back.procSteady, "Steady order is saved");
+        }
+
+        static string cfgJson(Config c)
+        {
+            string f = Path.Combine(Path.GetTempPath(), "vitals-steady-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".json");
+            c.Save(f);
+            string t = File.ReadAllText(f);
+            try { File.Delete(f); } catch { }
+            return t;
         }
 
         static void ProcessGroupTests()

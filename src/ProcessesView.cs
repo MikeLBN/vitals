@@ -1,6 +1,8 @@
 // Vitals - a small task manager: Apps (programs with a window) above Background processes, like Task Manager;
 // several instances of one program grouped into one row that opens up; CPU, memory and I/O; search, sort, end task,
 // end process tree, priority, open file location (for one process or a whole group). Reads only while the page is open.
+// Rows never move while the pointer is on the list or a menu is open; with Steady order on they keep their places
+// until a column heading is clicked (new processes go to the end of their section).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -15,9 +17,17 @@ namespace Vitals
         /// <summary>This PC, or another PC whose Vitals shares its processes (then read-only).</summary>
         public bool Available { get { return !hub.IsRemote || hub.RemoteProcs != null; } }
         bool ReadOnly { get { return hub.IsRemote; } }
-        List<Proc> Source { get { return hub.IsRemote ? (hub.RemoteProcs ?? new List<Proc>()) : sampler.List; } }
+        List<Proc> Source { get { return TestSource ?? (hub.IsRemote ? (hub.RemoteProcs ?? new List<Proc>()) : sampler.List); } }
+        public List<Proc> TestSource;   // the tests' made-up processes
         readonly Field search;
-        readonly DarkButton endBtn, treeBtn;
+        readonly DarkButton endBtn, treeBtn, steadyBtn;
+        public event EventHandler Changed;          // Steady order turned on or off: save
+
+        // the order rows were last put in: "g:<name>" for programs, "p:<pid>:<start>" for processes in a group
+        readonly Dictionary<string, int> rank = new Dictionary<string, int>();
+        bool resort = true;          // sort again on the next build (heading clicked, search changed, Steady order switched)
+        bool pointerOnList, menuOpen;
+        bool Hold { get { return hub.Cfg.procSteady || pointerOnList || menuOpen; } }
         readonly Timer timer = new Timer { Interval = 1500 };
 
         enum Kind { Section, Group, Proc }
@@ -53,12 +63,22 @@ namespace Vitals
         {
             hub = h;
             search = new Field("Search processes", false);
-            search.Box.TextChanged += delegate { scroll = 0; Rebuild(); Invalidate(); };
+            search.Box.TextChanged += delegate { scroll = 0; resort = true; Rebuild(); Invalidate(); };
             endBtn = new DarkButton("End task");
             treeBtn = new DarkButton("End process tree");
             endBtn.Click += delegate { EndTask(selected); };
             treeBtn.Click += delegate { EndTree(selected); };
-            Controls.Add(search); Controls.Add(endBtn); Controls.Add(treeBtn);
+            steadyBtn = new DarkButton("Steady order");
+            ShowSteady();
+            steadyBtn.Click += delegate
+            {
+                hub.Cfg.procSteady = !hub.Cfg.procSteady;
+                ShowSteady();
+                resort = true; Rebuild(); Invalidate();
+                Say(hub.Cfg.procSteady ? "Steady order: rows keep their places, and new processes go to the end. Click a column heading to sort again." : "Live order: rows follow the sort again (they still hold still while the pointer is on the list).");
+                if (Changed != null) Changed(this, EventArgs.Empty);
+            };
+            Controls.Add(search); Controls.Add(steadyBtn); Controls.Add(endBtn); Controls.Add(treeBtn);
             timer.Tick += delegate { Refresh2(); };
             if (hub.IsRemote)
             {
@@ -70,6 +90,7 @@ namespace Vitals
         protected override void OnLayout(LayoutEventArgs e)
         {
             search.SetBounds(Theme.S(18), Theme.S(12), Theme.S(300), Theme.S(34));
+            steadyBtn.Location = new Point(search.Right + Theme.S(10), Theme.S(13));
             treeBtn.Location = new Point(Width - Theme.S(18) - treeBtn.Width, Theme.S(13));
             endBtn.Location = new Point(treeBtn.Left - Theme.S(8) - endBtn.Width, Theme.S(13));
             base.OnLayout(e);
@@ -103,6 +124,27 @@ namespace Vitals
         /// <summary>For the tests: "Section:title", "Group:name×n", "Proc:name" lines as shown.</summary>
         public List<string> RowsForTest() { var l = new List<string>(); foreach (var r in rows) l.Add(r.Kind + ":" + r.Title + (r.Kind == Kind.Group ? "×" + r.Procs.Count : "")); return l; }
         public void OpenGroupForTest(string name) { open.Add(name.ToLowerInvariant()); Rebuild(); }
+        public void BuildForTest() { Rebuild(); }
+        public void SortForTest(int col) { ClickHeading(col); }
+        public void PointerForTest(bool on) { pointerOnList = on; }
+
+        void ShowSteady()
+        {
+            steadyBtn.Primary = hub.Cfg.procSteady;
+            steadyBtn.Text = hub.Cfg.procSteady ? "✓ Steady order" : "Steady order";
+            steadyBtn.Invalidate();
+            if (IsHandleCreated) PerformLayout();
+        }
+
+        void ClickHeading(int h)
+        {
+            if (sortCol == h) sortDesc = !sortDesc; else { sortCol = h; sortDesc = h >= 2; }
+            resort = true;
+            Rebuild(); Invalidate();
+        }
+
+        int Rank(string key) { int r; return rank.TryGetValue(key, out r) ? r : int.MaxValue; }
+        static string KeyOf(Proc p) { return "p:" + p.Pid + ":" + p.CreateTime; }
 
         // ---- building the list ----
 
@@ -141,13 +183,27 @@ namespace Vitals
                 if (p.HasWindow && g.Sub == null) g.Sub = p.WindowTitle;
             }
             var apps = new List<Row>(); var bg = new List<Row>();
+            bool keep = Hold && !resort && rank.Count > 0;
+            Comparison<Proc> cp = Compare;
+            if (keep) cp = (a, b) => { int ra = Rank(KeyOf(a)), rb = Rank(KeyOf(b)); return ra != rb ? ra.CompareTo(rb) : Compare(a, b); };
             foreach (var g in groups.Values)
             {
-                g.Procs.Sort(Compare);
+                g.Procs.Sort(cp);
                 (g.Sub != null ? apps : bg).Add(g);
             }
             Comparison<Row> cg = (a, b) => Compare(a.Cpu, a.Mem, a.Io, a.Threads, a.Title, a.Procs[0].Pid, b.Cpu, b.Mem, b.Io, b.Threads, b.Title, b.Procs[0].Pid);
+            if (keep) { var c0 = cg; cg = (a, b) => { int ra = Rank("g:" + a.Key), rb = Rank("g:" + b.Key); return ra != rb ? ra.CompareTo(rb) : c0(a, b); }; }
             apps.Sort(cg); bg.Sort(cg);
+            // remember this order (newcomers keep the place they got)
+            rank.Clear();
+            int n = 0;
+            foreach (var list in new[] { apps, bg })
+                foreach (var g in list)
+                {
+                    rank["g:" + g.Key] = n++;
+                    foreach (var p in g.Procs) rank[KeyOf(p)] = n++;
+                }
+            resort = false;
 
             rows.Clear();
             AddSection("apps", "Apps", apps, q.Length > 0);
@@ -218,19 +274,19 @@ namespace Vitals
         {
             int r = RowAt(e.Location), h = HeadAt(e.Location);
             if (r != hoverRow || h != hoverHead) { hoverRow = r; hoverHead = h; Invalidate(); }
+            pointerOnList = e.Y >= HeadH + Theme.F(30) && e.Y <= Height - Theme.F(30);
             Cursor = h >= 0 || (r >= 0 && rows[r].Kind != Kind.Proc) ? Cursors.Hand : Cursors.Default;
             base.OnMouseMove(e);
         }
 
-        protected override void OnMouseLeave(EventArgs e) { hoverRow = hoverHead = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { hoverRow = hoverHead = -1; pointerOnList = false; Invalidate(); base.OnMouseLeave(e); }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             int h = HeadAt(e.Location);
             if (h >= 0 && e.Button == MouseButtons.Left)
             {
-                if (sortCol == h) sortDesc = !sortDesc; else { sortCol = h; sortDesc = h >= 2; }
-                Rebuild(); Invalidate();
+                ClickHeading(h);
                 return;
             }
             int i = RowAt(e.Location);
@@ -360,6 +416,8 @@ namespace Vitals
             pri.Enabled = cur >= 0;
             Menus.Item(m, "Open file location", () => { string err = ProcSampler.OpenLocation(r.Procs[0]); if (err != null) Say(err); });
             Menus.Item(m, "Copy name", () => { try { Clipboard.SetText(r.Title); } catch { } });
+            menuOpen = true;
+            m.Closed += delegate { menuOpen = false; };
             m.Show(this, at);
         }
 
@@ -435,7 +493,7 @@ namespace Vitals
             float cpuSum = 0; foreach (var p in Source) cpuSum += p.Cpu;
             string foot = ReadOnly
                 ? Source.Count + " processes on " + hub.MachineName + " · CPU " + cpuSum.ToString("0", Units.US) + "% · read-only: processes on another PC can't be ended from here"
-                : Source.Count + " processes · CPU " + cpuSum.ToString("0", Units.US) + "% · click the arrow to open a group · right-click for more · Delete ends the selection · memory is private working set, like Task Manager";
+                : Source.Count + " processes · CPU " + cpuSum.ToString("0", Units.US) + "% · rows hold still while the pointer is on them" + (hub.Cfg.procSteady ? " · Steady order: click a heading to sort again" : "") + " · click the arrow to open a group · right-click for more · Delete ends the selection · memory is private working set, like Task Manager";
             if (message != null && DateTime.Now < messageUntil) Draw.TextFit(g, message, Theme.Bold(12.5f), Theme.Warn, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
             else Draw.TextFit(g, foot, Theme.Font(12), Theme.Text3, left + Theme.F(4), Height - Theme.F(24), Width - Theme.F(40), 0);
         }
