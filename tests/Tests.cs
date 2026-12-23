@@ -508,6 +508,21 @@ namespace Vitals
             int i0 = cfg.IndexOf("gauge:CpuLoad");
             cfg.Layout[i0] = "gauge:CpuLoad|b";
             Check(dash.Placed(1400).Exists(p => p.StartsWith("gauge:CpuLoad@") && p.EndsWith(",2,2")), "a gauge can be made big");
+            cfg.Layout[cfg.IndexOf("gauge:CpuTemp")] = "gauge:CpuTemp|x";
+            cfg.Layout[cfg.IndexOf("gauge:GpuLoad")] = "gauge:GpuLoad|e";
+            var sized = dash.Placed(1400);
+            Console.WriteLine("         " + string.Join("  ", sized.ToArray()));
+            Check(sized.Exists(p => p.StartsWith("gauge:CpuTemp@") && p.EndsWith(",4,2")), "big wide is 4 by 2");
+            Check(sized.Exists(p => p.StartsWith("gauge:GpuLoad@") && p.EndsWith(",3,2")), "expanded is 3 by 2");
+            var cells2 = new HashSet<string>(); bool overlap2 = false;
+            foreach (var p in sized)
+            {
+                var n = p.Substring(p.IndexOf('@') + 1).Split(',');
+                int x = int.Parse(n[0]), y = int.Parse(n[1]), w = int.Parse(n[2]), h = int.Parse(n[3]);
+                for (int i = x; i < x + w; i++) for (int j = y; j < y + h; j++) if (!cells2.Add(i + "," + j)) overlap2 = true;
+            }
+            Check(!overlap2, "still no two tiles overlap");
+            Check(Config.FromJson("{\"tiles\":[\"gauge:CpuLoad|x\",\"chart:net|e\"]}").Layout[1] == "chart:net|e", "the new sizes are kept in the settings");
             Check(dash.Placed(500).TrueForAll(p => int.Parse(p.Substring(p.IndexOf('@') + 1).Split(',')[0]) + int.Parse(p.Split(',')[2]) <= 3), "a narrow window still fits every tile");
             // old settings with a pinned list
             var old = Config.FromJson("{\"pinned\":[\"win:cpu/load\",\"lhm:/amdcpu/0/temperature/2\"]}");
@@ -604,6 +619,13 @@ namespace Vitals
             Shoot(hub, outDir, "sensors", new Size(1440, 940), 1, hub.Get("lhm:/amdcpu/0/temperature/2"));
             Shoot(hub, outDir, "dashboard-hover-chart", new Size(1440, 940), 0, null, f => f.OpenTileForPreview("chart:net"));
             Shoot(hub, outDir, "dashboard-hover-gauge", new Size(1440, 940), 0, null, f => f.OpenTileForPreview("gauge:CpuTemp"));
+            // the two bigger sizes: big wide and expanded
+            var keep = new List<string>(cfg.Layout);
+            cfg.Layout[cfg.IndexOf("chart:net")] = "chart:net|x";
+            cfg.Layout[cfg.IndexOf("gauge:CpuTemp")] = "gauge:CpuTemp|e";
+            cfg.Layout[cfg.IndexOf("chart:gpu")] = "chart:gpu|e";
+            Shoot(hub, outDir, "dashboard-sizes", new Size(1440, 1480), 0, null);
+            cfg.tiles = keep;
             Shoot(hub, outDir, "processes", new Size(1440, 940), 2, null);
             Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);
             Shoot(hub, outDir, "settings-full", new Size(1100, 3600), 3, null);

@@ -7,13 +7,13 @@ built on the data **Libre Hardware Monitor** provides plus what **Windows** itse
 
 ## What it shows
 
-- **Dashboard** of live tiles in three sizes: small, wide and big.
+- **Dashboard** of live tiles in five sizes: small (1 by 1), wide (2 by 1), big (2 by 2), big wide (4 by 2) and expanded (3 by 2, always showing the details that hovering opens).
   - **Gauges**: CPU load, temperature, clock and power; GPU load, temperature, power and memory; memory; disk activity; battery.
   - **Charts**: processor, graphics, network, disks, memory, power and clock speeds. Hover a chart to read any moment.
   - **Cards**: load per logical processor, clock per core (with the bus clock), fans, drive space, drive health (temperature, life left, data written, hours on), each network adapter's speed, memory details (in use, committed, cached, kernel), battery (charge, time left, charge rate, wear, capacity, voltage) and system (uptime, processes, threads, handles, power plan).
   - Any sensor you pin from the Sensors page.
   - Hover a tile for a moment and it opens up with more: lowest, average and highest, related readings and a bigger chart.
-  - **Customize**: drag a tile to move it. Right-click a tile to make it **Small**, **Wide** or **Big**, or **Remove tile**. Right-click anywhere and choose **Add tile** for anything you removed. **Reset dashboard layout** is in the same menu and in Settings.
+  - **Customize**: drag a tile to move it. Right-click a tile to make it **Small**, **Wide**, **Big**, **Big wide** or **Expanded**, or **Remove tile**. Right-click anywhere and choose **Add tile** for anything you removed. **Reset dashboard layout** is in the same menu and in Settings.
   - A tile only shows when your PC reports that reading. A laptop with only integrated graphics gets GPU load, power and clock, but no GPU temperature gauge.
 - **Sensors**: every sensor from Libre Hardware Monitor and Windows, grouped by hardware, with value, min, max and a small chart. Search, collapse groups, reset min / max. Click a sensor for its history chart, lowest / average / highest, and a histogram of the time it spent at each value. Pin any sensor to the dashboard.
 - **Processes**, like a small Task Manager: name, PID, CPU, memory (private working set), disk I/O and threads. Click a column to sort, type to search. Right-click a process (or use the buttons) for **End task**, **End process tree**, **Set priority**, **Open file location** and **Copy name**; the Delete key ends the selected one. The list refreshes only while the page is open. Network use per process isn't shown: Windows only gives it through a much heavier event trace.

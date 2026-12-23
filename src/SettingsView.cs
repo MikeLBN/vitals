@@ -125,7 +125,7 @@ namespace Vitals
             Row("Charts", "Filled shades the area under each line; Lines draws the lines only.", fill);
             fill.Changed += delegate { cfg.chartFill = fill.Selected == 0; Save(); Display(); };
             Label("Tiles", true);
-            Label("Drag a tile to move it. Right-click a tile to make it small, wide or big, or to remove it. Right-click anywhere on the dashboard and choose Add tile for more, or pin any sensor from the Sensors page. Hover over a tile for a moment to see more.", false);
+            Label("Drag a tile to move it. Right-click a tile to make it small, wide, big, big wide or expanded (always showing the details that hovering opens), or to remove it. Right-click anywhere on the dashboard and choose Add tile for more, or pin any sensor from the Sensors page. Hover over a tile for a moment to see more.", false);
             var reset = new DarkButton("Reset dashboard layout");
             Place(reset, 0, true);
             y += Theme.S(14);

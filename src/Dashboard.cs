@@ -74,7 +74,7 @@ namespace Vitals
             if (t == null) return null;
             t.Key = key;
             char sz = Config.SizeOf(entry);
-            t.Size = sz == 'w' || sz == 'b' ? sz : 's';
+            t.Size = "swbxe".IndexOf(sz) >= 0 ? sz : 's';
             return t;
         }
 
@@ -127,7 +127,7 @@ namespace Vitals
             float top = y;
             foreach (var t in tiles)
             {
-                int w = t.Size == 's' ? 1 : 2, h = t.Size == 'b' ? 2 : 1;
+                int w = Cols(t.Size), h = Rows(t.Size);
                 w = Math.Min(w, cols);
                 int row = 0, col = 0;
                 for (row = 0; ; row++)
@@ -145,6 +145,10 @@ namespace Vitals
             scroll = Math.Max(0, Math.Min(scroll, contentHeight - Height));
         }
 
+        // sizes: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2, e expanded 3x2 (always shows what hovering shows)
+        static int Cols(char size) { return size == 's' ? 1 : size == 'x' ? 4 : size == 'e' ? 3 : 2; }
+        static int Rows(char size) { return size == 'b' || size == 'x' || size == 'e' ? 2 : 1; }
+
         static bool Free(List<bool[]> used, int row, int col, int w, int h)
         {
             for (int r = row; r < row + h; r++)
@@ -159,9 +163,9 @@ namespace Vitals
 
         RectangleF OpenRect(Tile t)
         {
-            int w = t.Size == 'b' ? 4 : 3, h = 2;
+            int w = t.Size == 'b' || t.Size == 'x' ? 4 : 3, h = t.Size == 'x' ? 3 : 2;
             w = Math.Min(w, Math.Max(2, cols));
-            if (w == 2 && t.Size == 'b') h = 3;
+            if (w == 2 && (t.Size == 'b' || t.Size == 'x')) h = 3;
             float W = w * cellW + (w - 1) * gap, H = h * cellH + (h - 1) * gap;
             if (W < t.R.Width) W = t.R.Width;
             if (H < t.R.Height) H = t.R.Height;
@@ -233,7 +237,7 @@ namespace Vitals
                 hover = t;
                 hoverTimer.Stop();
                 if (open != null && t != open) Close();
-                if (t != null && t != open) hoverTimer.Start();
+                if (t != null && t != open && t.Size != 'e') hoverTimer.Start();     // an expanded tile already shows it all
                 Invalidate();
             }
             Cursor = t != null ? Cursors.Hand : Cursors.Default;
@@ -316,8 +320,8 @@ namespace Vitals
             {
                 var title = Menus.Item(m, t.Title, null); title.Enabled = false;
                 m.Items.Add(new ToolStripSeparator());
-                string[] names = { "Small", "Wide", "Big" }; char[] codes = { 's', 'w', 'b' };
-                for (int i = 0; i < 3; i++)
+                string[] names = { "Small", "Wide", "Big", "Big wide", "Expanded (always shows the details)" }; char[] codes = { 's', 'w', 'b', 'x', 'e' };
+                for (int i = 0; i < codes.Length; i++)
                 {
                     char c = codes[i];
                     var it = Menus.Item(m, names[i], () => { if (t.Index < l.Count) { l[t.Index] = t.Key + "|" + c; Changed(); } });
@@ -387,7 +391,7 @@ namespace Vitals
             foreach (var t in tiles)
             {
                 if (t == open || t == drag || !t.R.IntersectsWith(clip)) continue;
-                PaintTile(g, t, t.R, false);
+                PaintTile(g, t, t.R, t.Size == 'e');
             }
             if (dragging && drag != null)
             {
@@ -395,13 +399,13 @@ namespace Vitals
                 using (var p = Theme.Round(drag.R, Theme.F(12))) using (var pen = new Pen(Theme.A(Theme.Accent, 140), Theme.F(1.5f)) { DashStyle = DashStyle.Dash }) g.DrawPath(pen, p);
                 var r = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, drag.R.Width, drag.R.Height);
                 Shadow(g, r);
-                PaintTile(g, drag, r, false);
+                PaintTile(g, drag, r, drag.Size == 'e');
             }
             if (open != null)
             {
                 var r = CurrentOpenRect();
                 Shadow(g, r);
-                PaintTile(g, open, r, openT > 0.55f);
+                PaintTile(g, open, r, openT > 0.55f || open.Size == 'e');
             }
             g.ResetTransform();
             if (contentHeight > Height)
