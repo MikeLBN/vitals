@@ -456,7 +456,7 @@ namespace Vitals
 
         // ---- shared helpers ----
 
-        static void Title(Graphics g, RectangleF r, string title, string right)
+        static void TileTitle(Graphics g, RectangleF r, string title, string right)
         {
             Draw.TextFit(g, title, Theme.Bold(13.5f), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(11), r.Width - Theme.F(28) - (right == null ? 0 : Draw.Measure(g, right, Theme.Font(12)).Width + Theme.F(8)), 0);
             if (!string.IsNullOrEmpty(right)) Draw.Text(g, right, Theme.Font(12), Theme.Text3, r.Right - Theme.F(14), r.Y + Theme.F(13), 2);
@@ -728,7 +728,7 @@ namespace Vitals
                 if (small)
                 {
                     // title, the main value, a sparkline
-                    Title(g, r, Title, null);
+                    TileTitle(g, r, Title, null);
                     var s = list[0].S;
                     string num, unit; Units.Split(s.Type, s.Value, out num, out unit);
                     float w = Draw.Text(g, num, Theme.Bold(24), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(34), 0);
@@ -737,7 +737,7 @@ namespace Vitals
                     Draw.Spark(g, new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(92), r.Width - Theme.F(20), r.Bottom - r.Y - Theme.F(102)), hub, s, d.RangeSeconds, list[0].Color);
                     return;
                 }
-                Title(g, r, Title, null);
+                TileTitle(g, r, Title, null);
                 // legend after the title
                 float lx = r.X + Theme.F(14) + Draw.Measure(g, Title, Theme.Bold(13.5f)).Width + Theme.F(16);
                 var lf = Theme.Font(12); var vf = Theme.Bold(12);
@@ -897,7 +897,7 @@ namespace Vitals
                 float sum = 0, top = 0; int n = 0;
                 foreach (var c in items) { if (!float.IsNaN(c.Value)) { sum += c.Value; n++; } if (!float.IsNaN(c.Max)) top = Math.Max(top, c.Max); }
                 string right = type == SensorType.Load ? count + " threads" : (n > 0 ? "average " + Units.Format(SensorType.Clock, sum / n) : "");
-                Title(g, R, title, right);
+                TileTitle(g, R, title, right);
                 if (type == SensorType.Clock)
                 {
                     var bus = hub.Pick(Role.BusClock);
@@ -947,7 +947,7 @@ namespace Vitals
             static void Fans(Graphics g, Dashboard d, RectangleF R)
             {
                 var fans = new List<Sensor>(d.hub.Fans);
-                Title(g, R, "Fans", fans.Count + (fans.Count == 1 ? " fan" : " fans"));
+                TileTitle(g, R, "Fans", fans.Count + (fans.Count == 1 ? " fan" : " fans"));
                 fans.Sort((a, b) => (float.IsNaN(b.Value) ? -1 : b.Value).CompareTo(float.IsNaN(a.Value) ? -1 : a.Value));
                 float y = R.Y + Theme.F(42), rowH = Theme.F(32);
                 int fit = Math.Max(1, (int)((R.Bottom - Theme.F(8) - y) / rowH));
@@ -965,7 +965,7 @@ namespace Vitals
             static void Drives(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
-                Title(g, R, "Drives", null);
+                TileTitle(g, R, "Drives", null);
                 float y = R.Y + Theme.F(42);
                 foreach (var used in hub.Drives)
                 {
@@ -987,7 +987,7 @@ namespace Vitals
             static void Health(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
-                Title(g, R, "Drive health", null);
+                TileTitle(g, R, "Drive health", null);
                 float y = R.Y + Theme.F(42);
                 foreach (var hw in hub.StorageHw)
                 {
@@ -1014,7 +1014,7 @@ namespace Vitals
             static void Nics(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
-                Title(g, R, "Network adapters", null);
+                TileTitle(g, R, "Network adapters", null);
                 float y = R.Y + Theme.F(42);
                 // adapters that moved any data first
                 var list = new List<KeyValuePair<Sensor, Sensor>>();
@@ -1042,7 +1042,7 @@ namespace Vitals
             static void Memory(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
-                Title(g, R, "Memory details", null);
+                TileTitle(g, R, "Memory details", null);
                 double used = BytesOf(hub.Pick(Role.MemUsed)), total = BytesOf(hub.Pick(Role.MemTotal));
                 float y = R.Y + Theme.F(42);
                 if (!double.IsNaN(used) && !double.IsNaN(total) && total > 0)
@@ -1070,7 +1070,7 @@ namespace Vitals
                 var hub = d.hub;
                 var b = hub.Pick(Role.Battery);
                 var st = hub.Pick(Role.PowerState);
-                Title(g, R, "Battery", st != null ? st.Text : null);
+                TileTitle(g, R, "Battery", st != null ? st.Text : null);
                 float y = R.Y + Theme.F(42);
                 if (b != null)
                 {
@@ -1097,7 +1097,7 @@ namespace Vitals
             static void SystemCard(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
-                Title(g, R, hub.IsRemote ? hub.MachineName : "System", null);
+                TileTitle(g, R, hub.IsRemote ? hub.MachineName : "System", null);
                 var items = new List<KeyValuePair<string, string>>();
                 AddPick(items, hub, Role.Uptime, "Uptime");
                 AddPick(items, hub, Role.Processes, "Processes");
