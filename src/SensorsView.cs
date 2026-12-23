@@ -265,14 +265,17 @@ namespace Vitals
                         Draw.Icon(g, pinned ? "pinned" : "pin", new RectangleF(left + Theme.F(9), y + Theme.F(6), Theme.F(18), Theme.F(18)), pinned ? Theme.Accent : (hoverPin ? Theme.Text : Theme.Text3));
                     float ty = y + (r.H - Theme.F(18)) / 2;
                     Draw.TextFit(g, s.Name, nf, Theme.Text, left + Theme.F(34), ty, nameR - left - Theme.F(34), 0);
-                    if (!narrow)
+                    if (!narrow && s.Charted)
                     {
                         Color c = s.Type == SensorType.Temperature ? Theme.Heat(float.IsNaN(s.Value) ? 40 : s.Value) : Draw.KindColor(s.Kind);
                         Draw.Spark(g, new RectangleF(sparkL, y + Theme.F(5), sparkR - sparkL, r.H - Theme.F(10)), hub, s, RangeSeconds, c);
                     }
                     Draw.Text(g, Units.Format(s), vf, float.IsNaN(s.Value) && s.Text == null ? Theme.Text3 : Theme.Text, valR, ty, 2);
-                    Draw.Text(g, Units.Format(s.Type, s.Min), mf, Theme.Text2, minR, ty + Theme.F(0.5f), 2);
-                    Draw.Text(g, Units.Format(s.Type, s.Max), mf, Theme.Text2, maxR, ty + Theme.F(0.5f), 2);
+                    if (s.Charted)
+                    {
+                        Draw.Text(g, Units.Format(s.Type, s.Min), mf, Theme.Text2, minR, ty + Theme.F(0.5f), 2);
+                        Draw.Text(g, Units.Format(s.Type, s.Max), mf, Theme.Text2, maxR, ty + Theme.F(0.5f), 2);
+                    }
                 }
             }
             g.Restore(st);
@@ -312,7 +315,8 @@ namespace Vitals
 
             string num, unit;
             Units.Split(s.Type, s.Value, out num, out unit);
-            var big = Theme.Bold(38);
+            if (s.Text != null) { num = s.Text; unit = ""; }
+            var big = Theme.Bold(s.Text != null || s.Type == SensorType.TimeSpan ? 28 : 38);
             float w = Draw.Text(g, num, big, float.IsNaN(s.Value) ? Theme.Text3 : Theme.Text, px - Theme.F(2), y, 0);
             Draw.Text(g, unit, Theme.Font(16), Theme.Text2, px + w + Theme.F(4), y + Theme.F(24), 0);
 
@@ -326,6 +330,13 @@ namespace Vitals
             Draw.Icon(g, pinned ? "pinned" : "pin", new RectangleF(pinRect.X + Theme.F(10), pinRect.Y + Theme.F(7), Theme.F(18), Theme.F(18)), pinned ? Theme.Accent : Theme.Text2);
             Draw.Text(g, pt, pf, Theme.Text, pinRect.X + Theme.F(32), pinRect.Y + Theme.F(8), 0);
             y += Theme.F(64);
+
+            if (!s.Charted)
+            {
+                // a counter, total, capacity or time span: the value says it all
+                Draw.TextFit(g, "This reading only counts up or stays the same, so Vitals shows its value without a chart.", Theme.Font(12), Theme.Text3, px, y, pw, 0);
+                return;
+            }
 
             // lowest / average / highest since start (or the last reset)
             float cw = pw / 3;

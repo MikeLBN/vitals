@@ -100,7 +100,17 @@ namespace Vitals
             Check(Units.Format(SensorType.Fan, 1234f) == "1,234 RPM", "fan: " + Units.Format(SensorType.Fan, 1234f));
             Check(Units.Format(SensorType.Load, 7.25f) == "7.3 %", "small load: " + Units.Format(SensorType.Load, 7.25f));
             Check(Units.Format(SensorType.Load, float.NaN) == "– %", "no value: " + Units.Format(SensorType.Load, float.NaN));
-            Check(Units.Duration(90061) == "1d 1h 1m", "uptime: " + Units.Duration(90061));
+            Check(Units.Duration(90061) == "1 d 1 h", "uptime: " + Units.Duration(90061));
+            Check(Units.Duration(3720) == "1 h 2 min" && Units.Duration(125) == "2 min" && Units.Duration(9) == "9 s", "shorter times: " + Units.Duration(3720) + ", " + Units.Duration(125));
+            Check(!Units.Charted(SensorType.TimeSpan, "Uptime", "win:sys/uptime") && !Units.Charted(SensorType.Data, "Data Written", "x") &&
+                  !Units.Charted(SensorType.Factor, "Power On Hours", "x") && !Units.Charted(SensorType.Level, "Available Spare", "x") &&
+                  !Units.Charted(SensorType.Level, "Life", "x") && !Units.Charted(SensorType.Bytes, "Installed", "win:mem/total") &&
+                  !Units.Charted(SensorType.Count, "Handles", "win:sys/handles") && !Units.Charted(SensorType.Other, "Power plan", "win:sys/powerplan"),
+                  "no chart for uptime, totals, hours on, life left, installed memory, counts, power plan");
+            Check(Units.Charted(SensorType.Load, "CPU Total", "x") && Units.Charted(SensorType.Temperature, "CPU Package", "x") && Units.Charted(SensorType.Clock, "Core #1", "x") &&
+                  Units.Charted(SensorType.Power, "CPU Package", "x") && Units.Charted(SensorType.Throughput, "Download Speed", "x") && Units.Charted(SensorType.Bytes, "In use", "win:mem/used") &&
+                  Units.Charted(SensorType.SmallData, "GPU Memory Used", "x") && Units.Charted(SensorType.Level, "Charge Level", "x"),
+                  "charts for load, temperature, clocks, power, speeds, memory in use, battery charge");
         }
 
         static List<Reading> Fixture(string name)

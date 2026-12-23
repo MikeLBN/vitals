@@ -38,6 +38,10 @@ namespace Vitals
 
         public float Avg { get { return Samples > 0 ? (float)(Sum / Samples) : float.NaN; } }
 
+        /// <summary>False for readings a chart or histogram says nothing about: counters, totals, capacities, sizes,
+        /// time spans (uptime), hours on, life left, timings and words. Those are shown as plain values.</summary>
+        public bool Charted { get { return Units.Charted(Type, Name, Id); } }
+
         public void ResetMinMax() { Min = Max = Value; Sum = 0; Samples = 0; }
     }
 
@@ -133,10 +137,34 @@ namespace Vitals
         {
             if (double.IsNaN(seconds)) return "–";
             var t = System.TimeSpan.FromSeconds(Math.Max(0, seconds));
-            if (t.TotalDays >= 1) return ((int)t.TotalDays).ToString(US) + "d " + t.Hours + "h " + t.Minutes + "m";
-            if (t.TotalHours >= 1) return t.Hours + "h " + t.Minutes + "m";
-            if (t.TotalMinutes >= 1) return t.Minutes + "m " + t.Seconds + "s";
-            return t.Seconds + "s";
+            if (t.TotalDays >= 1) return ((int)t.TotalDays).ToString(US) + " d " + t.Hours + " h";
+            if (t.TotalHours >= 1) return t.Hours + " h " + t.Minutes + " min";
+            if (t.TotalMinutes >= 1) return t.Minutes + " min";
+            return t.Seconds + " s";
+        }
+
+        static readonly string[] staticNames =
+        {
+            "Life", "Remaining Life", "Available Spare", "Available Spare Threshold", "Percentage Used", "Degradation Level", "Wear",
+            "Designed Capacity", "Full Charged Capacity", "Fully-Charged Capacity", "Installed", "Size", "Commit limit", "Total Memory",
+            "Power On Hours", "Power On Count", "Power Cycles", "Unsafe Shutdowns", "Media Errors", "Error Info Log Entries",
+            "Write Amplification", "Total Bytes Written", "Total Bytes Read", "Data Written", "Data Read", "Host Writes", "Host Reads",
+            "Uptime", "Processes", "Threads", "Handles", "Power plan"
+        };
+
+        /// <summary>Whether a chart and a histogram mean something for this reading (see Sensor.Charted).</summary>
+        public static bool Charted(SensorType t, string name, string id)
+        {
+            switch (t)
+            {
+                case SensorType.TimeSpan: case SensorType.Data: case SensorType.Factor: case SensorType.Energy:
+                case SensorType.Timing: case SensorType.Count: case SensorType.Other:
+                    return false;
+            }
+            if (id != null && (id.EndsWith("/total") || id.EndsWith("/free") || id.EndsWith("/commitlimit"))) return false;
+            if (name != null)
+                foreach (var n in staticNames) if (string.Equals(name, n, StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
         }
 
         /// <summary>Parses a number written as text by Libre Hardware Monitor ("45.3 °C", "45,3 °C", "1234,5 B/s").

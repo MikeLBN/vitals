@@ -71,7 +71,7 @@ function bytes(b) {
 }
 function dur(s) {
   var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return d ? d + "d " + h + "h " + m + "m" : h ? h + "h " + m + "m" : m + "m " + Math.floor(s % 60) + "s";
+  return d ? d + " d " + h + " h" : h ? h + " h " + m + " min" : m ? m + " min" : Math.floor(s) + " s";
 }
 function split(type, v, unit) {
   if (v == null || isNaN(v)) return ["–", unit || ""];
@@ -97,6 +97,13 @@ function fmt(s, v) {
   if (s.text != null && v === undefined) return s.text;
   var p = split(s.type, v === undefined ? s.value : v, s.unit);
   return p[1] ? p[0] + " " + p[1] : p[0];
+}
+// counters, totals, capacities, time spans: lowest/highest say nothing about them
+var STATIC = /^(life|remaining life|available spare.*|percentage used|degradation level|wear|designed capacity|full(y-)? ?charged capacity|installed|size|commit limit|total memory|power on (hours|count)|power cycles|unsafe shutdowns|media errors|error info log entries|write amplification|total bytes (written|read)|data (written|read)|host (writes|reads)|uptime|processes|threads|handles|power plan)$/i;
+function charted(s) {
+  if (s.text != null || ["TimeSpan", "Data", "Factor", "Energy", "Timing", "Count", "Other"].indexOf(s.type) >= 0) return false;
+  if (/\/(total|free|commitlimit)$/.test(s.id)) return false;
+  return !STATIC.test(s.name);
 }
 function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]; }); }
 
@@ -178,8 +185,9 @@ function render() {
     var name = s.name + " " + (s.hwName || "");
     if (f && name.toLowerCase().indexOf(f) < 0) return;
     if (s.hwName != lastHw) { lastHw = s.hwName; out.push('<tr class="hw"><td colspan="4">' + esc(s.hwName || "Other") + '</td></tr>'); }
-    out.push('<tr><td>' + esc(s.name) + '</td><td class="num">' + esc(fmt(s)) + '</td><td class="num dim">' + (s.text == null ? esc(fmt(s, mins[s.id])) : "") +
-      '</td><td class="num dim">' + (s.text == null ? esc(fmt(s, maxs[s.id])) : "") + '</td></tr>');
+    var c = charted(s);
+    out.push('<tr><td>' + esc(s.name) + '</td><td class="num">' + esc(fmt(s)) + '</td><td class="num dim">' + (c ? esc(fmt(s, mins[s.id])) : "") +
+      '</td><td class="num dim">' + (c ? esc(fmt(s, maxs[s.id])) : "") + '</td></tr>');
   });
   $("sensBody").innerHTML = out.join("");
 

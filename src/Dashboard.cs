@@ -1016,6 +1016,7 @@ namespace Vitals
                 float w = Draw.Text(g, num, nf, float.IsNaN(s.Value) && s.Text == null ? Theme.Text3 : Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(50), 0);
                 Draw.Text(g, unit, Theme.Font(12.5f), Theme.Text2, r.X + Theme.F(17) + w, r.Y + Theme.F(50) + Draw.Measure(g, num, nf).Height - Theme.F(20), 0);
                 float y = r.Y + Theme.F(94);
+                if (!s.Charted) return;      // a counter, total or time span: the value is all there is
                 bool roomy = r.Width >= Theme.F(300) || opened;
                 if (roomy && r.Height > Theme.F(170))
                 {
