@@ -158,5 +158,20 @@ namespace Vitals
 
         // for the tests' pictures
         public void ShowPageForPreview(int p, Sensor select) { header.SetPage(p); ShowPage(p); if (select != null) sensors.Select(select); }
+
+        /// <summary>The window's inside drawn at any size (a window can't be bigger than the screen; its parts can).</summary>
+        public Bitmap RenderPreview(Size size)
+        {
+            Control page = dash.Visible ? (Control)dash : sensors.Visible ? (Control)sensors : settings;
+            header.Dock = DockStyle.None; page.Dock = DockStyle.None;
+            header.Bounds = new Rectangle(0, 0, size.Width, header.Height);
+            page.Bounds = new Rectangle(0, header.Height, size.Width, size.Height - header.Height);
+            page.PerformLayout();
+            Application.DoEvents();
+            var bmp = new Bitmap(size.Width, size.Height);
+            header.DrawToBitmap(bmp, header.Bounds);
+            page.DrawToBitmap(bmp, page.Bounds);
+            return bmp;
+        }
     }
 }

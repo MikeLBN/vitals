@@ -161,7 +161,8 @@ namespace Vitals
             if (v <= 0 || float.IsNaN(v)) return 1;
             double e = Math.Pow(10, Math.Floor(Math.Log10(v)));
             double m = v / e;
-            double n = m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10;
+            // tops whose quarters are round numbers (the chart draws four grid lines)
+            double n = m <= 1 ? 1 : m <= 1.2 ? 1.2 : m <= 1.6 ? 1.6 : m <= 2 ? 2 : m <= 2.4 ? 2.4 : m <= 3.2 ? 3.2 : m <= 4 ? 4 : m <= 6 ? 6 : m <= 8 ? 8 : 10;
             return (float)(n * e);
         }
 

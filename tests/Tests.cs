@@ -317,12 +317,11 @@ namespace Vitals
                 host.Show();
                 f.ShowPageForPreview(page, select);
                 for (int i = 0; i < 15; i++) { Application.DoEvents(); Thread.Sleep(15); }
-                using (var bmp = new Bitmap(f.Width, f.Height))
+                using (var bmp = f.RenderPreview(size))
                 {
-                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
                     bmp.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png);
+                    Console.WriteLine("  picture: " + name + ".png (" + bmp.Width + "x" + bmp.Height + ")");
                 }
-                Console.WriteLine("  picture: " + name + ".png (" + f.Width + "x" + f.Height + ")");
                 host.Hide();
             }
         }
