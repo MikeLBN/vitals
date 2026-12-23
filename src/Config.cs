@@ -131,6 +131,37 @@ namespace Vitals
             "card:battery|w", "card:health|w", "card:nics|w", "chart:power|w", "chart:clocks|w", "chart:mem|w"
         };
 
+        /// <summary>Back to the default tiles: pinned sensors and groups go too.</summary>
+        public void ResetLayout() { tiles.Clear(); groups.Clear(); }
+
+        /// <summary>The dashboard layout (tiles and groups) as a file of its own.</summary>
+        public string LayoutJson()
+        {
+            var d = new Dictionary<string, object>();
+            d["vitalsLayout"] = 1.0;
+            d["tiles"] = new List<object>(Layout.ToArray());
+            d["groups"] = new List<object>(groups.ToArray());
+            return Json.Write(d);
+        }
+
+        /// <summary>Loads a layout file written by LayoutJson. Returns null, or why it couldn't.</summary>
+        public string ApplyLayoutJson(string json)
+        {
+            Dictionary<string, object> d;
+            try { d = Json.Parse(json) as Dictionary<string, object>; }
+            catch (FormatException) { return "That file isn't a Vitals layout."; }
+            if (d == null || !d.ContainsKey("tiles")) return "That file isn't a Vitals layout.";
+            var t = Strings(d, "tiles");
+            t.RemoveAll(e => KeyOf(e).Length == 0 || e.IndexOf(':') < 0);
+            if (t.Count == 0) return "That layout has no tiles.";
+            for (int i = 0; i < t.Count; i++)
+                if (SizeOf(t[i]) == 'e') { int k = t[i].IndexOf('|'); t[i] = t[i].Substring(0, k + 1) + "x" + t[i].Substring(k + 2); }
+            var g = Strings(d, "groups");
+            g.RemoveAll(e => GroupId(e).Length == 0);
+            tiles = t; groups = g;
+            return null;
+        }
+
         public List<string> Layout { get { if (tiles.Count == 0) tiles.AddRange(DefaultTiles); return tiles; } }
 
         public static string KeyOf(string tile) { int i = tile.IndexOf('|'); return i > 0 ? tile.Substring(0, i) : tile; }

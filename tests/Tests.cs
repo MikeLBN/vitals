@@ -55,6 +55,7 @@ namespace Vitals
             Section("Moving and resizing tiles keeps the others in place"); DragTests();
             Section("Dashboard groups"); GroupTests();
             Section("Empty rows and moving groups"); RowTests();
+            Section("Layout export, import and reset"); LayoutFileTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
             Console.WriteLine();
@@ -916,6 +917,23 @@ namespace Vitals
             string t = File.ReadAllText(f);
             try { File.Delete(f); } catch { }
             return t;
+        }
+
+        static void LayoutFileTests()
+        {
+            var a = new Config();
+            a.tiles.AddRange(new[] { "gauge:CpuLoad|b|0,0", "chart:net|w|2,0|g1", "sensor:lhm:/cpu/0/temperature/0|s|0,0|g1" });
+            a.groups.Add(Config.Group("g1", "Temps", true));
+            string json = a.LayoutJson();
+            var b = new Config();
+            string err = b.ApplyLayoutJson(json);
+            Check(err == null && string.Join(";", b.tiles.ToArray()) == string.Join(";", a.tiles.ToArray()), "an exported layout imports with every tile and its place");
+            Check(b.groups.Count == 1 && Config.GroupName(b.groups[0]) == "Temps" && Config.GroupCollapsed(b.groups[0]), "and its groups, closed ones closed");
+            var c = new Config();
+            Check(c.ApplyLayoutJson("{\"tiles\":[\"gauge:CpuLoad|e\"]}") == null && c.tiles[0] == "gauge:CpuLoad|x", "an old Expanded tile comes in as big wide");
+            Check(c.ApplyLayoutJson("not json") != null && c.ApplyLayoutJson("{\"intervalMs\":1000}") != null && c.tiles[0] == "gauge:CpuLoad|x", "a file that isn't a layout is refused and changes nothing");
+            b.ResetLayout();
+            Check(b.groups.Count == 0 && b.Layout.Count == Config.DefaultTiles.Length && !b.Layout.Exists(t => t.StartsWith("sensor:")), "Reset puts the default tiles back and removes groups and pinned sensors");
         }
 
         static void ProcessGroupTests()

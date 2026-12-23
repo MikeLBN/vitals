@@ -110,12 +110,38 @@ namespace Vitals
             top.Changed += delegate { cfg.alwaysOnTop = top.Checked; var f = FindForm(); if (f != null) f.TopMost = top.Checked; Save(); };
 
             var reset = new DarkButton("Reset");
-            Line("Dashboard layout", reset, "Puts every tile back where it started and removes pinned sensors.");
+            var export = new DarkButton("Export…");
+            var import = new DarkButton("Import…");
+            Line("Dashboard layout", reset, "Reset puts the default tiles back and removes pinned sensors and groups.");
+            Beside(reset, export);
+            Beside(export, import);
             reset.Click += delegate
             {
-                if (MessageBox.Show(FindForm(), "Reset the dashboard layout? Pinned sensors are removed too.", "Vitals", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                cfg.tiles.Clear(); Save();
+                if (MessageBox.Show(FindForm(), "Reset the dashboard layout? Pinned sensors and groups are removed too.", "Vitals", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                cfg.ResetLayout(); Save();
                 if (LayoutReset != null) LayoutReset(this, EventArgs.Empty);
+            };
+            export.Click += delegate
+            {
+                using (var dlg = new SaveFileDialog { Filter = "Vitals layout (*.json)|*.json", FileName = "Vitals layout.json", InitialDirectory = Config.Dir, OverwritePrompt = true })
+                {
+                    if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+                    try { System.IO.File.WriteAllText(dlg.FileName, cfg.LayoutJson(), System.Text.Encoding.UTF8); }
+                    catch (Exception ex) { MessageBox.Show(FindForm(), "Couldn't save the layout: " + ex.Message, "Vitals", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                }
+            };
+            import.Click += delegate
+            {
+                using (var dlg = new OpenFileDialog { Filter = "Vitals layout (*.json)|*.json|All files (*.*)|*.*", InitialDirectory = Config.Dir })
+                {
+                    if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+                    string err;
+                    try { err = cfg.ApplyLayoutJson(System.IO.File.ReadAllText(dlg.FileName)); }
+                    catch (Exception ex) { err = ex.Message; }
+                    if (err != null) { MessageBox.Show(FindForm(), err, "Vitals", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                    Save();
+                    if (LayoutReset != null) LayoutReset(this, EventArgs.Empty);
+                }
             };
 
             // ---- sharing (local windows only) ----

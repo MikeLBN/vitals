@@ -800,12 +800,6 @@ namespace Vitals
             var pin = Menus.Item(add, "Any sensor…", () => { if (SensorClicked != null) SensorClicked(null); });
             pin.ToolTipText = "Opens Sensors: pick a sensor and click Pin to dashboard.";
             Menus.Item(m, "New group…", () => NewGroupFor(null));
-            m.Items.Add(new ToolStripSeparator());
-            Menus.Item(m, "Reset dashboard layout", () =>
-            {
-                if (MessageBox.Show(FindForm(), "Put every tile back to where it started? Pinned sensors and groups are removed too.", "Vitals", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                l.Clear(); hub.Cfg.groups.Clear(); Changed();
-            });
             m.Show(this, at);
         }
 
