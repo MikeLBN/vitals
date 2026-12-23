@@ -110,7 +110,7 @@ GitHub Actions builds, tests and publishes each release (`v1.0.N`). To build by 
 - Windows APIs: PDH (performance counters), kernel32 (memory, uptime, battery, processes), psapi (handles, cache), powrprof (power plan), ntdll (process list), File Explorer (open file location), dwmapi (dark title bar), uxtheme, user32
 - Sharing: a plain TCP listener from the .NET Framework (no IIS, no URL reservation); the web page is plain HTML and JavaScript inside the exe, with no libraries
 - Libre Hardware Monitor (separate program, optional, MPL 2.0, https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), read over its Remote Web Server. No code of it is included.
-- Website: plain HTML and CSS in `docs/`, published with GitHub Pages (`actions/configure-pages`, `actions/upload-pages-artifact`, `actions/deploy-pages`)
+- Website: plain HTML and CSS in `docs/`, served by GitHub Pages from the `docs` folder of `main`; its pictures come from the `previews` branch
 - Build and tests: Windows' `csc.exe`, GitHub Actions (`actions/checkout`, `actions/upload-artifact`), the GitHub CLI for releases, Microsoft Edge (headless) for the web dashboard picture
 
 ## Disclaimer
