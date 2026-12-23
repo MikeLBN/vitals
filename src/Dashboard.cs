@@ -83,7 +83,7 @@ namespace Vitals
             if (t == null) return null;
             t.Key = key;
             char sz = Config.SizeOf(entry);
-            t.Size = "swbxe".IndexOf(sz) >= 0 ? sz : 's';
+            t.Size = sz == 'e' ? 'x' : "swbx".IndexOf(sz) >= 0 ? sz : 's';
             return t;
         }
 
@@ -325,9 +325,9 @@ namespace Vitals
             StartAnim();
         }
 
-        // sizes: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2, e expanded 3x2 (always shows what hovering shows)
-        static int Cols(char size) { return size == 's' ? 1 : size == 'x' ? 4 : size == 'e' ? 3 : 2; }
-        static int Rows(char size) { return size == 'b' || size == 'x' || size == 'e' ? 2 : 1; }
+        // sizes: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2 (shows everything, so it doesn't open on hover)
+        static int Cols(char size) { return size == 's' ? 1 : size == 'x' ? 4 : 2; }
+        static int Rows(char size) { return size == 'b' || size == 'x' ? 2 : 1; }
 
         static bool Free(List<bool[]> used, int row, int col, int w, int h)
         {
@@ -502,7 +502,7 @@ namespace Vitals
                 hover = t;
                 hoverTimer.Stop();
                 if (open != null && t != open) Close();
-                if (t != null && t != open && t.Size != 'e') hoverTimer.Start();     // an expanded tile already shows it all
+                if (t != null && t != open && t.Size != 'x') hoverTimer.Start();     // a big wide tile already shows it all
                 Invalidate();
             }
             Cursor = t != null || hh != null ? Cursors.Hand : Cursors.Default;
@@ -645,7 +645,7 @@ namespace Vitals
             {
                 var title = Menus.Item(m, t.Title, null); title.Enabled = false;
                 m.Items.Add(new ToolStripSeparator());
-                string[] names = { "Small", "Wide", "Big", "Big wide", "Expanded (always shows the details)" }; char[] codes = { 's', 'w', 'b', 'x', 'e' };
+                string[] names = { "Small", "Wide", "Big", "Big wide (shows everything)" }; char[] codes = { 's', 'w', 'b', 'x' };
                 for (int i = 0; i < codes.Length; i++)
                 {
                     char c = codes[i];
@@ -773,23 +773,23 @@ namespace Vitals
                     // a group opening or closing: its tiles show only inside its shrinking area
                     var st2 = g.Save();
                     g.SetClip(new RectangleF(0, t.S.GridTop, Width, Math.Max(0, t.S.Bottom - t.S.GridTop)), CombineMode.Intersect);
-                    PaintTile(g, t, t.D, t.Size == 'e');
+                    PaintTile(g, t, t.D, t.Size == 'x');
                     g.Restore(st2);
                 }
-                else PaintTile(g, t, t.D, t.Size == 'e');
+                else PaintTile(g, t, t.D, t.Size == 'x');
             }
             if (dragging && drag != null)
             {
                 // the tile itself follows the mouse
                 var r = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, drag.R.Width, drag.R.Height);
                 Shadow(g, r);
-                PaintTile(g, drag, r, drag.Size == 'e');
+                PaintTile(g, drag, r, drag.Size == 'x');
             }
             if (open != null)
             {
                 var r = CurrentOpenRect();
                 Shadow(g, r);
-                PaintTile(g, open, r, openT > 0.55f || open.Size == 'e');
+                PaintTile(g, open, r, openT > 0.55f || open.Size == 'x');
             }
             g.ResetTransform();
             if (contentHeight > Height)

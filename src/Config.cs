@@ -94,6 +94,8 @@ namespace Vitals
                 c.fahrenheit = Json.Bool(d, "fahrenheit", false);
                 c.alwaysOnTop = Json.Bool(d, "alwaysOnTop", false);
                 c.tiles = Strings(d, "tiles");
+                for (int i = 0; i < c.tiles.Count; i++)
+                    if (SizeOf(c.tiles[i]) == 'e') { int k = c.tiles[i].IndexOf('|'); c.tiles[i] = c.tiles[i].Substring(0, k + 1) + "x" + c.tiles[i].Substring(k + 2); }
                 c.groups = Strings(d, "groups");
                 foreach (var id in Strings(d, "pinned")) c.Pin(id);       // v1.0.1–1.0.4 kept pinned sensors in their own list
                 c.chartFill = Json.Bool(d, "chartFill", true);
@@ -112,7 +114,8 @@ namespace Vitals
         }
 
         // ---- dashboard tiles: "key|size", "key|size|col,row" or "key|size|col,row|group" ----
-        // size: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2, e expanded 3x2. col,row: where it was put by hand;
+        // size: s small 1x1, w wide 2x1, b big 2x2, x big wide 4x2 (shows everything; 1.0.7–1.0.10's "e" expanded loads as x).
+        // col,row: where it was put by hand;
         // tiles without a place fill the first free spot.
 
         public static readonly string[] DefaultTiles =
