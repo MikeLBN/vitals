@@ -151,3 +151,8 @@ jobs:
           $sha = "${{ github.sha }}".Substring(0, 7)
           $notes = "Vitals $tag, built from commit $sha.`n`nUnzip and double-click **Vitals.exe**. For temperatures, fans and power, run Libre Hardware Monitor with Options > Remote Web Server > Run (see the README)."
           gh release create $tag Vitals.zip --title "Vitals $tag" --notes $notes --target "${{ github.sha }}" --latest
+
+      - name: Keep the 'dev' branch (the repository's front page) the same as main
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        run: git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/dev
