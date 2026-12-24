@@ -243,8 +243,54 @@ namespace Vitals
 
         protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); SaveSoon(); }
 
+        // ---- minimize to tray: the window hides and an icon waits in the notification area; collecting and sharing go on ----
+        NotifyIcon tray;
+        FormWindowState shownState = FormWindowState.Normal;
+        public static readonly int ShowMessage = Native.RegisterWindowMessage("Vitals.Show." + (Config.Profile ?? "main"));
+        public bool InTray { get { return tray != null && tray.Visible; } }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (WindowState == FormWindowState.Minimized) { if (hub.Cfg.minimizeToTray && Visible) ToTray(); }
+            else shownState = WindowState;
+        }
+
+        public void ToTray()
+        {
+            if (tray == null)
+            {
+                tray = new NotifyIcon { Icon = Icon };
+                tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) FromTray(); };
+                var m = Menus.New();
+                Menus.Item(m, "Open", FromTray);
+                Menus.Item(m, "Exit", () => { FromTray(); Close(); });
+                tray.ContextMenuStrip = m;
+            }
+            string t = Text + (hub.Share != null && hub.Share.Running ? " · sharing" : "");
+            tray.Text = t.Length > 63 ? t.Substring(0, 63) : t;
+            tray.Visible = true;
+            Hide();
+        }
+
+        public void FromTray()
+        {
+            if (tray != null) tray.Visible = false;
+            Show();
+            WindowState = shownState;
+            Activate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // a second start of the same shortcut while this window is in the tray
+            if (m.Msg == ShowMessage && ShowMessage != 0) { if (!Visible || WindowState == FormWindowState.Minimized) FromTray(); else Activate(); return; }
+            base.WndProc(ref m);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             SaveNow();
             hub.Updated -= OnUpdated;
             base.OnFormClosing(e);

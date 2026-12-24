@@ -78,6 +78,22 @@ namespace Vitals
         readonly List<Tile> tiles = new List<Tile>();
         RectangleF banner = RectangleF.Empty;
         float contentHeight, scroll, cellW, cellH, gap, pad;
+        // Scale to window: the layout keeps its columns at a set width (VW) and is drawn K times bigger or smaller.
+        // Everything inside works in those layout units; the mouse is divided by K on the way in.
+        float K = 1, VW, VH;
+        int ScaleMode { get { return hub.Cfg.scaleMode; } }
+
+        void UpdateK()
+        {
+            if (ScaleMode == 0 || VW <= 0) { K = 1; VW = Width; VH = Height; return; }
+            float k = Width / VW;
+            if (ScaleMode == 2 && contentHeight > 0) k = Math.Min(k, Height / contentHeight);
+            K = Math.Max(0.3f, Math.Min(4f, k));
+            VH = Height / K;
+        }
+
+        MouseEventArgs V(MouseEventArgs e) { return K == 1 ? e : new MouseEventArgs(e.Button, e.Clicks, (int)(e.X / K), (int)(e.Y / K), e.Delta); }
+        void InvalidateV(RectangleF r) { Invalidate(Rectangle.Round(new RectangleF(r.X * K, r.Y * K, r.Width * K, r.Height * K))); }
         int cols;
         int layoutVersion = -1, layoutWidth = -1, layoutCount = -1; bool layoutConnected; string layoutSig;
 
@@ -150,6 +166,7 @@ namespace Vitals
             public float HY = float.NaN;     // where the heading is drawn now: slides toward Header.Y
             public float GridTop, Bottom;
             public int Rows;
+            public int X0, Span;             // its first column and how many columns it's wide (as wide as its tiles)
             public readonly List<Tile> Tiles = new List<Tile>();
         }
 
@@ -167,6 +184,7 @@ namespace Vitals
             var cfgTiles = hub.Cfg.Layout;
             string sig = string.Join(",", cfgTiles.ToArray()) + "#" + string.Join(",", hub.Cfg.groups.ToArray());
             bool conn = hub.SourceConnected || (!hub.IsRemote && !hub.Cfg.lhmEnabled);
+            sig += "#" + ScaleMode + "," + hub.Cfg.scaleCols;
             if (layoutVersion == hub.Version && layoutWidth == Width && layoutConnected == conn && layoutSig == sig && layoutCount == hub.Sensors.Count) return;
             layoutVersion = hub.Version; layoutWidth = Width; layoutConnected = conn; layoutSig = sig; layoutCount = hub.Sensors.Count;
 
@@ -209,7 +227,20 @@ namespace Vitals
             if (hover != null && !tiles.Contains(hover)) hover = null;
 
             pad = Theme.F(18); gap = Theme.F(12);
-            float W = Width - pad * 2;
+            int fixedCols = 0;
+            if (ScaleMode != 0)
+            {
+                if (hub.Cfg.scaleCols < 2)
+                {
+                    // the columns the window has now become the layout's columns
+                    hub.Cfg.scaleCols = Math.Max(2, (int)((Width - pad * 2 + gap) / (Theme.F(150) + gap)));
+                    if (LayoutChanged != null) LayoutChanged(this, EventArgs.Empty);      // saved with the settings
+                }
+                fixedCols = hub.Cfg.scaleCols;
+                VW = pad * 2 + fixedCols * Theme.F(172) + (fixedCols - 1) * gap;
+            }
+            else VW = Width;
+            float W = VW - pad * 2;
             float y = pad;
             banner = RectangleF.Empty;
             if (!conn)
@@ -218,7 +249,7 @@ namespace Vitals
                 y += banner.Height + gap;
             }
             gridTop = y;
-            cols = Math.Max(2, (int)((W + gap) / (Theme.F(150) + gap)));
+            cols = fixedCols > 0 ? fixedCols : Math.Max(2, (int)((W + gap) / (Theme.F(150) + gap)));
             cellW = (W - gap * (cols - 1)) / cols;
             cellH = Math.Max(Theme.F(164), Math.Min(Theme.F(196), cellW * 1.0f));
             foreach (var sc in sections)
@@ -248,24 +279,38 @@ namespace Vitals
         /// <summary>Puts the sections one under the other (closing ones shrink) and works out each tile's rectangle.</summary>
         void Position(bool snap)
         {
-            float y = gridTop;
+            // the part outside groups is full width; each group is as wide as its tiles, and groups sit side by side
+            // while they fit. While a tile or a group is being dragged, every group is full width, one under the other.
+            bool stacked = dragging || dragGroup != null;
+            float y = gridTop, shelfY = gridTop, shelfBottom = gridTop;
+            int shelfX = 0;
             foreach (var sc in sections)
             {
-                if (sc.Id.Length > 0)
-                {
-                    sc.Header = new RectangleF(pad, y, Width - pad * 2, HeaderH);
-                    y += HeaderH + Theme.F(8);
-                }
-                else sc.Header = RectangleF.Empty;
-                sc.GridTop = y;
                 int rows = sc.Rows + (dragging && !sc.Collapsed ? 1 : 0);     // while dragging, a free row under each part
                 float h = rows > 0 ? rows * (cellH + gap) : 0;
-                y += h * Ease(sc.T);
-                sc.Bottom = y;
-                if (sc.Id.Length > 0) y += Theme.F(10);
+                if (sc.Id.Length == 0)
+                {
+                    sc.X0 = 0; sc.Span = cols;
+                    sc.Header = RectangleF.Empty;
+                    sc.GridTop = y;
+                    y += h * Ease(sc.T);
+                    sc.Bottom = y;
+                    shelfY = shelfBottom = y; shelfX = 0;
+                    continue;
+                }
+                int span = stacked ? cols : SpanOf(sc);
+                if (shelfX > 0 && shelfX + span > cols) { shelfX = 0; shelfY = shelfBottom; }
+                sc.X0 = shelfX; sc.Span = span;
+                sc.Header = new RectangleF(pad + shelfX * (cellW + gap), shelfY, span * cellW + (span - 1) * gap, HeaderH);
+                sc.GridTop = shelfY + HeaderH + Theme.F(8);
+                sc.Bottom = sc.GridTop + h * Ease(sc.T);
+                shelfBottom = Math.Max(shelfBottom, sc.Bottom + Theme.F(10));
+                shelfX += span;
+                y = shelfBottom;
             }
-            contentHeight = y + pad;
+            contentHeight = Math.Max(y, shelfBottom) + pad;
             if (tiles.Count == 0 && sections.Count == 1) contentHeight = gridTop + Theme.F(80);
+            UpdateK();
             foreach (var t in tiles) t.R = CellRect(t.S, t.Col, t.Row, t.W, t.H);
             bool resized = Width != lastArrangeWidth;
             lastArrangeWidth = Width;
@@ -280,12 +325,22 @@ namespace Vitals
                 if (float.IsNaN(sc.HY) || resized || snap) sc.HY = sc.Header.Y;
                 else if (sc.HY != sc.Header.Y) StartAnim();
             }
-            scroll = Math.Max(0, Math.Min(scroll, contentHeight - Height));
+            scroll = Math.Max(0, Math.Min(scroll, contentHeight - VH));
+        }
+
+        /// <summary>How many columns a group needs: its tiles, and room for its heading.</summary>
+        int SpanOf(Section sc)
+        {
+            int used = 0;
+            foreach (var t in sc.Tiles) used = Math.Max(used, t.Col + t.W);
+            float head = Theme.F(34) + TextRenderer.MeasureText(sc.Name ?? "", Theme.Bold(15)).Width + Theme.F(80);
+            int forName = (int)Math.Ceiling((head + gap) / (cellW + gap));
+            return Math.Max(1, Math.Min(cols, Math.Max(used, forName)));
         }
 
         RectangleF CellRect(Section sc, int col, int row, int w, int h)
         {
-            return new RectangleF(pad + col * (cellW + gap), sc.GridTop + row * (cellH + gap), w * cellW + (w - 1) * gap, h * cellH + (h - 1) * gap);
+            return new RectangleF(pad + (sc.X0 + col) * (cellW + gap), sc.GridTop + row * (cellH + gap), w * cellW + (w - 1) * gap, h * cellH + (h - 1) * gap);
         }
 
         /// <summary>Puts each tile of a section at its wanted cell when that fits and is free, the rest at the first free spot.
@@ -500,9 +555,9 @@ namespace Vitals
             if (W < t.R.Width) W = t.R.Width;
             if (H < t.R.Height) H = t.R.Height;
             float x = t.R.X, y = t.R.Y;
-            float right = Width - pad;
+            float right = VW - pad;
             if (x + W > right) x = Math.Max(pad, t.R.Right - W);
-            float viewBottom = scroll + Height - pad;
+            float viewBottom = scroll + VH - pad;
             if (y + H > viewBottom) y = Math.Max(scroll + pad, t.R.Bottom - H);
             return new RectangleF(x, y, W, H);
         }
@@ -556,7 +611,7 @@ namespace Vitals
             var after = open != null ? CurrentOpenRect() : before;
             var u = RectangleF.Union(before, after);
             u.Inflate(Theme.F(26), Theme.F(26));
-            Invalidate(Rectangle.Round(new RectangleF(u.X, u.Y - scroll, u.Width, u.Height)));
+            InvalidateV(new RectangleF(u.X, u.Y - scroll, u.Width, u.Height));
         }
 
         void Close()
@@ -577,13 +632,15 @@ namespace Vitals
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            e = V(e);
             mouse = e.Location;
             if (downHeader != null && e.Button == MouseButtons.Left)
             {
                 if (dragGroup == null && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
                 {
                     dragGroup = downHeader; Close(); open = null; openT = 0; hover = null;
-                    groupGrabY = downAt.Y + scroll - dragGroup.Header.Y;
+                    Position(false);      // groups are full width while one is moved
+                    groupGrabY = Theme.F(16);
                     groupDropIndex = sections.IndexOf(dragGroup) - 1;
                 }
                 if (dragGroup != null) { MoveGroupDrag(e.Location); Invalidate(); return; }
@@ -615,7 +672,7 @@ namespace Vitals
             {
                 chartState.HoverX = e.X;
                 var r = t == open ? CurrentOpenRect() : t.R;
-                Invalidate(Rectangle.Round(new RectangleF(r.X - 2, r.Y - scroll - 2, r.Width + 4, r.Height + 4)));
+                InvalidateV(new RectangleF(r.X - 2, r.Y - scroll - 2, r.Width + 4, r.Height + 4));
             }
             base.OnMouseMove(e);
         }
@@ -632,7 +689,7 @@ namespace Vitals
                 float mid = (sc.Header.Y + sc.Bottom) / 2;
                 if (y > mid) idx++;
             }
-            if (p.Y > Height - Theme.F(40) && scroll < contentHeight - Height) scroll = Math.Min(contentHeight - Height, scroll + Theme.F(24));
+            if (p.Y > VH - Theme.F(40) && scroll < contentHeight - VH) scroll = Math.Min(contentHeight - VH, scroll + Theme.F(24));
             else if (p.Y < Theme.F(40) && scroll > 0) scroll = Math.Max(0, scroll - Theme.F(24));
             groupDropIndex = idx;
         }
@@ -650,6 +707,7 @@ namespace Vitals
                 g.Insert(Math.Max(0, Math.Min(groupDropIndex, g.Count)), item);
                 Changed();
             }
+            Position(false);
             Invalidate();
         }
 
@@ -685,7 +743,7 @@ namespace Vitals
                 c = Math.Max(0, Math.Min(c, cols - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
             }
             // scroll when dragging near the top or bottom edge
-            if (p.Y > Height - Theme.F(40) && scroll < contentHeight - Height) { scroll = Math.Min(contentHeight - Height, scroll + Theme.F(24)); Invalidate(); }
+            if (p.Y > VH - Theme.F(40) && scroll < contentHeight - VH) { scroll = Math.Min(contentHeight - VH, scroll + Theme.F(24)); Invalidate(); }
             else if (p.Y < Theme.F(40) && scroll > 0) { scroll = Math.Max(0, scroll - Theme.F(24)); Invalidate(); }
             if (sc == dropSection && append == dropAppend && c == dropCol && r == dropRow) return;
             dropSection = sc; dropAppend = append; dropCol = c; dropRow = r;
@@ -711,6 +769,7 @@ namespace Vitals
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            e = V(e);
             if (e.Button == MouseButtons.Left)
             {
                 downTile = TileAt(e.Location); downAt = e.Location; dragging = false;
@@ -722,6 +781,8 @@ namespace Vitals
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            var real = e.Location;
+            e = V(e);
             if (e.Button == MouseButtons.Left && (dragGroup != null || downHeader != null))
             {
                 if (dragGroup != null) EndGroupDrag(true);
@@ -742,7 +803,7 @@ namespace Vitals
             else if (e.Button == MouseButtons.Right)
             {
                 var hs = HeaderAt(e.Location);
-                if (hs != null) GroupMenu(hs, e.Location); else Menu(TileAt(e.Location), e.Location);
+                if (hs != null) GroupMenu(hs, real); else Menu(TileAt(e.Location), real);
             }
             base.OnMouseUp(e);
         }
@@ -765,8 +826,8 @@ namespace Vitals
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            float max = Math.Max(0, contentHeight - Height);
-            float ns = Math.Max(0, Math.Min(max, scroll - e.Delta * Theme.F(0.6f)));
+            float max = Math.Max(0, contentHeight - VH);
+            float ns = Math.Max(0, Math.Min(max, scroll - e.Delta * Theme.F(0.6f) / K));
             if (ns != scroll) { scroll = ns; Close(); open = null; openT = 0; Invalidate(); }
             base.OnMouseWheel(e);
         }
@@ -874,12 +935,14 @@ namespace Vitals
         protected override void Render(PaintEventArgs e)
         {
             DoLayout();
+            UpdateK();
             Census();
             var g = e.Graphics;
             g.Clear(Theme.Bg);
             Draw.Setup(g);
+            if (K != 1) g.ScaleTransform(K, K);
             g.TranslateTransform(0, -scroll);
-            var clip = new RectangleF(e.ClipRectangle.X, e.ClipRectangle.Y + scroll, e.ClipRectangle.Width, e.ClipRectangle.Height);
+            var clip = new RectangleF(e.ClipRectangle.X / K, e.ClipRectangle.Y / K + scroll, e.ClipRectangle.Width / K + 2, e.ClipRectangle.Height / K + 2);
 
             if (!banner.IsEmpty && banner.IntersectsWith(clip)) PaintBanner(g);
             if (tiles.Count == 0 && hub.Sensors.Count > 0)
@@ -917,7 +980,8 @@ namespace Vitals
                 {
                     // a group opening or closing: its tiles show only inside its shrinking area
                     var st2 = g.Save();
-                    g.SetClip(new RectangleF(0, t.S.GridTop, Width, Math.Max(0, t.S.Bottom - t.S.GridTop)), CombineMode.Intersect);
+                    float cx0 = t.S.Header.IsEmpty ? 0 : t.S.Header.X - Theme.F(4), cw = t.S.Header.IsEmpty ? VW : t.S.Header.Width + Theme.F(8);
+                    g.SetClip(new RectangleF(cx0, t.S.GridTop, cw, Math.Max(0, t.S.Bottom - t.S.GridTop)), CombineMode.Intersect);
                     PaintTile(g, t, t.D, t.Size == 'x');
                     g.Restore(st2);
                 }
@@ -936,7 +1000,7 @@ namespace Vitals
                 var others = new List<Section>();
                 for (int i = 1; i < sections.Count; i++) if (sections[i] != dragGroup) others.Add(sections[i]);
                 float ly = others.Count == 0 ? dragGroup.Header.Y : groupDropIndex < others.Count ? others[groupDropIndex].Header.Y - Theme.F(6) : others[others.Count - 1].Bottom + Theme.F(2);
-                Draw.FillRound(g, new RectangleF(pad, ly - Theme.F(2), Width - pad * 2, Theme.F(4)), Theme.F(2), Theme.Accent);
+                Draw.FillRound(g, new RectangleF(pad, ly - Theme.F(2), VW - pad * 2, Theme.F(4)), Theme.F(2), Theme.Accent);
                 // the group itself follows the mouse, heading and tiles
                 float dy = mouse.Y + scroll - groupGrabY - dragGroup.Header.Y;
                 var st3 = g.Save();
@@ -955,10 +1019,12 @@ namespace Vitals
                 PaintTile(g, open, r, openT > 0.55f || open.Size == 'x');
             }
             g.ResetTransform();
-            if (contentHeight > Height)
+            if (contentHeight > VH + 1)
             {
-                float th = Math.Max(Theme.F(30), Height * Height / contentHeight);
-                float ty = (Height - th) * scroll / (contentHeight - Height);
+                // in window pixels: the content is K times its layout size
+                float total = contentHeight * K, at = scroll * K;
+                float th = Math.Max(Theme.F(30), Height * Height / total);
+                float ty = (Height - th) * at / (total - Height);
                 Draw.FillRound(g, new RectangleF(Width - Theme.F(7), ty + Theme.F(2), Theme.F(4), th - Theme.F(4)), Theme.F(2), Theme.A(Theme.Text3, 120));
             }
         }
@@ -994,8 +1060,9 @@ namespace Vitals
             float w = Draw.Text(g, sc.Name, Theme.Bold(15), Theme.Text, x, r.Y + Theme.F(8), 0);
             int n = 0; foreach (var tt in sc.Tiles) if (tt != drag) n++;
             Draw.Text(g, n == 1 ? "1 tile" : n + " tiles", Theme.Font(12), Theme.Text3, x + w + Theme.F(10), r.Y + Theme.F(11), 0);
-            using (var pen = new Pen(Theme.A(Theme.Text3, 60), 1))
-                g.DrawLine(pen, x + w + Theme.F(80), cy, r.Right - Theme.F(12), cy);
+            if (r.Right - Theme.F(12) > x + w + Theme.F(80))
+                using (var pen = new Pen(Theme.A(Theme.Text3, 60), 1))
+                    g.DrawLine(pen, x + w + Theme.F(80), cy, r.Right - Theme.F(12), cy);
         }
 
         static void Shadow(Graphics g, RectangleF r)
@@ -1972,6 +2039,16 @@ namespace Vitals
             foreach (var t in tiles) l.Add(t.Key + "@" + t.Col + "," + t.Row + "," + t.W + "," + t.H);
             return l;
         }
+
+        /// <summary>For the tests: a group's heading as "x,y,width" in layout units (rounded).</summary>
+        public string HeaderForTest(string groupId)
+        {
+            foreach (var sc in sections) if (sc.Id == groupId) return (int)sc.Header.X + "," + (int)sc.Header.Y + "," + (int)sc.Header.Width;
+            return null;
+        }
+        public float ScaleForTest { get { return K; } }
+        public float ContentHeightForTest { get { return contentHeight; } }
+        public int ColumnsForTest { get { return cols; } }
 
         /// <summary>For the tests: the chart lines that show their value in a chart tile's header.</summary>
         public List<string> LegendValuesForTest(string key)

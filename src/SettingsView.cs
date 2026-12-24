@@ -109,6 +109,15 @@ namespace Vitals
             Line("Always on top", top, null);
             top.Changed += delegate { cfg.alwaysOnTop = top.Checked; var f = FindForm(); if (f != null) f.TopMost = top.Checked; Save(); };
 
+            var tray = new Toggle { Checked = cfg.minimizeToTray };
+            Line("Minimize to tray", tray, "Sharing keeps running.");
+            tray.Changed += delegate { cfg.minimizeToTray = tray.Checked; Save(); };
+
+            var scale = new Segmented("Off", "Width", "Window");
+            scale.Selected = cfg.scaleMode;
+            Line("Scale to window", scale, "Tiles keep their columns and grow or shrink with the window: to its width, or to fit all of it.");
+            scale.Changed += delegate { cfg.scaleMode = scale.Selected; cfg.scaleCols = 0; Save(); Display(); };
+
             var reset = new DarkButton("Reset");
             var export = new DarkButton("Export…");
             var import = new DarkButton("Import…");

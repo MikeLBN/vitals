@@ -58,6 +58,8 @@ namespace Vitals
             Section("Layout export, import and reset"); LayoutFileTests();
             Section("Sensors page: what the dashboard shows"); ShownTests();
             Section("Each reading shown once"); OnceTests();
+            Section("Groups side by side, scaling to the window"); ScaleTests();
+            Section("Minimize to tray"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
             Console.WriteLine();
@@ -987,6 +989,67 @@ namespace Vitals
             Check(dash2.GaugeSubForTest("gauge:MemLoad", false) == null, "(no memory gauge on that dashboard)");
         }
 
+        static void ScaleTests()
+        {
+            var cfg = new Config();
+            cfg.groups.Add(Config.Group("g1", "Temps", false));
+            cfg.groups.Add(Config.Group("g2", "Power", false));
+            cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s|0,0", "gauge:CpuTemp|s|0,0|g1", "gauge:GpuLoad|s|1,0|g1", "gauge:CpuPower|s|0,0|g2", "gauge:MemLoad|s|0,0" });
+            var hub = new Hub(cfg);
+            hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            dash.Placed(1400);
+            string a = dash.HeaderForTest("g1"), b = dash.HeaderForTest("g2");
+            Check(a.Split(',')[1] == b.Split(',')[1] && int.Parse(b.Split(',')[0]) > int.Parse(a.Split(',')[0]), "two small groups sit side by side: " + a + " and " + b);
+            Check(int.Parse(a.Split(',')[2]) < 1400 / 2, "each only as wide as its tiles and its name");
+            // a group as wide as the window goes on a line of its own
+            cfg.tiles.Add("gauge:GpuPower|s|7,0|g1");
+            dash.Placed(1400);
+            a = dash.HeaderForTest("g1"); b = dash.HeaderForTest("g2");
+            Check(int.Parse(b.Split(',')[1]) > int.Parse(a.Split(',')[1]), "a group that doesn't fit beside another goes under it: " + a + " and " + b);
+
+            // scaling: the same columns at any width, drawn bigger or smaller
+            dash.Placed(1400);
+            int colsOff = dash.ColumnsForTest;
+            dash.Placed(700);
+            Check(dash.ColumnsForTest < colsOff && Math.Abs(dash.ScaleForTest - 1) < 1e-6, "off: a narrower window gets fewer columns (" + colsOff + " → " + dash.ColumnsForTest + ")");
+            cfg.scaleMode = 1; cfg.scaleCols = 0;
+            dash.Placed(1400);
+            int fixedCols = cfg.scaleCols;
+            Check(fixedCols == colsOff, "turning it on keeps the columns the window has (" + fixedCols + ")");
+            var at1400 = dash.Placed(1400);
+            var at700 = dash.Placed(700);
+            Check(string.Join(" ", at1400.ToArray()) == string.Join(" ", at700.ToArray()) && dash.ColumnsForTest == fixedCols, "Width: every tile keeps its place at half the width");
+            Check(dash.ScaleForTest < 0.6f && dash.ScaleForTest > 0.4f, "and is drawn about half the size (" + dash.ScaleForTest.ToString("0.00") + ")");
+            cfg.scaleMode = 2;
+            dash.Height = 300;
+            dash.Placed(1400);
+            Check(dash.ScaleForTest * dash.ContentHeightForTest <= 301, "Window: the whole dashboard fits the window's height (" + dash.ScaleForTest.ToString("0.00") + ")");
+        }
+
+        static void TrayTests()
+        {
+            if (Type.GetType("Mono.Runtime") != null) { Console.WriteLine("         (Windows only)"); return; }
+            var cfg = new Config { minimizeToTray = true, autoUpdateCheck = false };
+            using (var hub = new Hub(cfg))
+            using (var f = new MainForm(hub, null))
+            {
+                f.Show();
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                f.WindowState = FormWindowState.Minimized;
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                Check(f.InTray && !f.Visible, "minimizing hides the window and shows the tray icon");
+                f.FromTray();
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                Check(!f.InTray && f.Visible && f.WindowState != FormWindowState.Minimized, "the tray icon brings it back");
+                cfg.minimizeToTray = false;
+                f.WindowState = FormWindowState.Minimized;
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                Check(!f.InTray && f.Visible, "with the setting off, it minimizes to the taskbar as usual");
+                f.Close();
+            }
+        }
+
         static void ProcessGroupTests()
         {
             var started = new List<Process>();
@@ -1130,14 +1193,18 @@ namespace Vitals
                 string k = Config.KeyOf(grouped[i]);
                 if (k == "gauge:CpuTemp") grouped[i] = Config.Entry(k, 's', 0, 0, gTemps);
                 else if (k == "gauge:GpuTemp") grouped[i] = Config.Entry(k, 's', 1, 0, gTemps);
-                else if (k == "card:fans") grouped[i] = Config.Entry(k, 'w', 3, 0, gTemps);
+                else if (k == "card:fans") grouped[i] = Config.Entry(k, 'w', 2, 0, gTemps);
                 else if (k == "chart:net") grouped[i] = Config.Entry(k, 'w', 0, 0, gNet);
                 else if (k == "chart:disk") grouped[i] = Config.Entry(k, 'w', 2, 0, gNet);
             }
             cfg.tiles = grouped;
-            cfg.groups[1] = Config.Group(gNet, "Network and disks", true);
+            cfg.groups[1] = Config.Group(gNet, "Network and disks", false);
             Shoot(hub, outDir, "dashboard-groups", new Size(1440, 1480), 0, null);
             cfg.tiles = keep; cfg.groups.Clear();
+            // scaled to a smaller window: the 8 columns of a wide window, drawn smaller
+            cfg.scaleMode = 1; cfg.scaleCols = 8;
+            Shoot(hub, outDir, "dashboard-scaled", new Size(900, 700), 0, null);
+            cfg.scaleMode = 0; cfg.scaleCols = 0;
             Shoot(hub, outDir, "processes", new Size(1440, 940), 2, null);
             Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);
             Shoot(hub, outDir, "settings-full", new Size(1100, 3600), 3, null);

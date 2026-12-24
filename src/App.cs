@@ -64,6 +64,9 @@ namespace Vitals
 
         static void BringOtherToFront(string host)
         {
+            // a window in the tray has no visible window to find: ask it to show itself
+            int msg = Native.RegisterWindowMessage("Vitals.Show." + (Config.Profile ?? "main"));
+            if (msg != 0) Native.PostMessage((IntPtr)0xFFFF, msg, IntPtr.Zero, IntPtr.Zero);
             var me = Process.GetCurrentProcess();
             foreach (var p in Process.GetProcessesByName(me.ProcessName))
             {
