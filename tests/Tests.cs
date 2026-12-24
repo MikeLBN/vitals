@@ -57,6 +57,7 @@ namespace Vitals
             Section("Empty rows and moving groups"); RowTests();
             Section("Layout export, import and reset"); LayoutFileTests();
             Section("Sensors page: what the dashboard shows"); ShownTests();
+            Section("Each reading shown once"); OnceTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
             Console.WriteLine();
@@ -955,6 +956,35 @@ namespace Vitals
             dash.Placed(1400);
             Check(dash.ShownIds().Contains(other.Id), "a pinned sensor counts as shown");
             Check(hub.Track == null, "lookups aren't noted outside that check");
+        }
+
+        static void OnceTests()
+        {
+            var cfg = new Config();
+            cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s", "gauge:CpuClock|s", "gauge:MemLoad|s", "chart:cpu|w", "chart:clocks|w", "chart:power|w", "card:memory|w", "card:system|w" });
+            var hub = new Hub(cfg);
+            hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub);
+            dash.Placed(1400);
+            var cpu = dash.LegendValuesForTest("chart:cpu");
+            Check(!cpu.Contains("Load") && cpu.Contains("Temperature"), "the Processor chart leaves out the load the CPU gauge shows, keeps the temperature: " + string.Join(", ", cpu.ToArray()));
+            var clocks = dash.LegendValuesForTest("chart:clocks");
+            Check(!clocks.Contains("CPU") && clocks.Contains("GPU"), "the clock chart leaves out the CPU clock that has a gauge: " + string.Join(", ", clocks.ToArray()));
+            var power = dash.LegendValuesForTest("chart:power");
+            Check(power.Contains("CPU"), "with no power gauge, the power chart keeps its values: " + string.Join(", ", power.ToArray()));
+            string sub = dash.GaugeSubForTest("gauge:CpuLoad", false);
+            Check(sub.StartsWith("max"), "the CPU gauge doesn't repeat the clock the clock gauge shows: " + sub);
+            Check(dash.GaugeSubForTest("gauge:MemLoad", false) == "", "the memory gauge doesn't repeat what Memory details lists");
+            Check(dash.GaugeSubForTest("gauge:CpuClock", true) == "", "a gauge with room for lowest / average / highest drops its max line");
+            Check(dash.GaugeSubForTest("gauge:CpuClock", false).StartsWith("max"), "a small gauge keeps it");
+
+            // without the other tiles, everything is shown where it is
+            var cfg2 = new Config();
+            cfg2.tiles.AddRange(new[] { "gauge:CpuLoad|s", "chart:cpu|w" });
+            var hub2 = new Hub(cfg2); hub2.Apply(Sample(), 0);
+            var dash2 = new Dashboard(hub2); dash2.Placed(1400);
+            Check(dash2.GaugeSubForTest("gauge:CpuLoad", false).Contains("GHz"), "on its own, the CPU gauge still shows the clock");
+            Check(dash2.GaugeSubForTest("gauge:MemLoad", false) == null, "(no memory gauge on that dashboard)");
         }
 
         static void ProcessGroupTests()

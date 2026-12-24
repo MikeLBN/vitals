@@ -30,7 +30,50 @@ namespace Vitals
             public abstract bool Available(Hub h);
             public abstract void Paint(Graphics g, Dashboard d, RectangleF r, bool open);
             public virtual Sensor Target(Hub h) { return null; }
+            /// <summary>The reading this tile shows as its big number (gauges, pinned sensors).</summary>
+            public virtual Sensor Main(Hub h) { return null; }
+            /// <summary>The readings this tile draws as chart lines with their values.</summary>
+            public virtual List<Series> Lines(Hub h) { return null; }
         }
+
+        // ---- what the dashboard already shows, so a reading appears once ----
+        readonly Dictionary<string, Tile> mainOf = new Dictionary<string, Tile>();
+        readonly HashSet<string> lineIds = new HashSet<string>();
+        readonly HashSet<string> keys = new HashSet<string>();
+
+        void Census()
+        {
+            mainOf.Clear(); lineIds.Clear(); keys.Clear();
+            foreach (var t in tiles)
+            {
+                if (!t.Available(hub)) continue;
+                keys.Add(t.Key);
+                var m = t.Main(hub);
+                if (m != null && !mainOf.ContainsKey(m.Id)) mainOf[m.Id] = t;
+                var l = t.Lines(hub);
+                if (l != null) foreach (var se in l) lineIds.Add(se.S.Id);
+            }
+        }
+
+        /// <summary>Another tile shows this reading as its big number.</summary>
+        bool MainElsewhere(Sensor s, Tile self) { Tile t; return s != null && mainOf.TryGetValue(s.Id, out t) && t != self; }
+        /// <summary>A chart tile draws this reading with its value (and no tile shows it as its big number).</summary>
+        bool OnChart(Sensor s) { return s != null && lineIds.Contains(s.Id) && !mainOf.ContainsKey(s.Id); }
+        bool Has(string key) { return keys.Contains(key); }
+        /// <summary>A card on the dashboard already lists this reading.</summary>
+        bool InCard(Role r)
+        {
+            switch (r)
+            {
+                case Role.MemUsed: case Role.MemTotal: case Role.Commit: case Role.CommitLimit: case Role.Cached: case Role.Kernel: return Has("card:memory");
+                case Role.BatteryTime: case Role.BatteryRate: case Role.BatteryWear: case Role.BatteryVoltage: case Role.PowerState: return Has("card:battery");
+                case Role.Processes: case Role.Uptime: case Role.Threads: case Role.Handles: case Role.PowerPlan: return Has("card:system");
+                case Role.BusClock: return Has("card:coreclocks");
+                default: return false;
+            }
+        }
+        /// <summary>Shown elsewhere on the dashboard: as a big number, a chart value or a card line.</summary>
+        bool Shown(Sensor s, Tile self, Role r) { return MainElsewhere(s, self) || OnChart(s) || InCard(r); }
 
         readonly List<Tile> tiles = new List<Tile>();
         RectangleF banner = RectangleF.Empty;
@@ -831,6 +874,7 @@ namespace Vitals
         protected override void Render(PaintEventArgs e)
         {
             DoLayout();
+            Census();
             var g = e.Graphics;
             g.Clear(Theme.Bg);
             Draw.Setup(g);
@@ -1078,6 +1122,7 @@ namespace Vitals
             }
 
             public override Sensor Target(Hub h) { return h.Pick(role); }
+            public override Sensor Main(Hub h) { return h.Pick(role); }
 
             public static float Frac(Sensor s, Role role, out Func<float, Color> col)
             {
@@ -1107,20 +1152,26 @@ namespace Vitals
                 }
             }
 
-            string Sub(Hub hub, Sensor s)
+            /// <summary>The line under the gauge: context that no other tile shows. Tiles with room show lowest / average /
+            /// highest, so they leave out "max".</summary>
+            public string SubText(Dashboard d, bool detailed) { var s = d.hub.Pick(role); return s == null ? "" : Sub(d, d.hub, s, detailed); }
+
+            string Sub(Dashboard d, Hub hub, Sensor s, bool detailed)
             {
+                string max = detailed || float.IsNaN(s.Max) ? "" : "max " + Units.Format(s.Type, s.Max);
                 switch (role)
                 {
-                    case Role.CpuLoad: { var c = hub.Pick(Role.CpuClock); return c != null && !float.IsNaN(c.Value) ? Units.Format(c) : "max " + Units.Format(s.Type, s.Max); }
-                    case Role.GpuLoad: { var c = hub.Pick(Role.GpuClock); return c != null && !float.IsNaN(c.Value) ? Units.Format(c) : "max " + Units.Format(s.Type, s.Max); }
+                    case Role.CpuLoad: { var c = hub.Pick(Role.CpuClock); return c != null && !float.IsNaN(c.Value) && !d.Shown(c, this, Role.CpuClock) ? Units.Format(c) : max; }
+                    case Role.GpuLoad: { var c = hub.Pick(Role.GpuClock); return c != null && !float.IsNaN(c.Value) && !d.Shown(c, this, Role.GpuClock) ? Units.Format(c) : max; }
                     case Role.MemLoad:
                         {
+                            if (d.Has("card:memory")) return "";
                             double u = BytesOf(hub.Pick(Role.MemUsed)), t = BytesOf(hub.Pick(Role.MemTotal));
                             if (!double.IsNaN(u) && !double.IsNaN(t)) return (u / 1073741824).ToString("0.0", Units.US) + " of " + (t / 1073741824).ToString("0", Units.US) + " GB";
                             return "";
                         }
-                    case Role.Battery: { var p = hub.Pick(Role.PowerState); return p != null && p.Text != null ? p.Text : ""; }
-                    default: return float.IsNaN(s.Max) ? "" : "max " + Units.Format(s.Type, s.Max);
+                    case Role.Battery: { var p = hub.Pick(Role.PowerState); return p != null && p.Text != null && !d.Has("card:battery") ? p.Text : ""; }
+                    default: return max;
                 }
             }
 
@@ -1144,7 +1195,7 @@ namespace Vitals
             }
 
             /// <summary>Readings of the same hardware worth seeing on a big tile (hot spot, core max …), when it has them.</summary>
-            void Extra(Hub hub, Sensor s, List<KeyValuePair<string, string>> into)
+            void Extra(Dashboard d, Hub hub, Sensor s, List<KeyValuePair<string, string>> into)
             {
                 string[] names;
                 switch (role)
@@ -1163,6 +1214,10 @@ namespace Vitals
                     foreach (var o in hub.Sensors)
                     {
                         if (o == s || o.Source != "lhm" || float.IsNaN(o.Value) || !string.Equals(o.Name, n, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (d.MainElsewhere(o, this) || d.OnChart(o)) break;
+                        // the same measurement under another name: total processor or graphics load
+                        if (o.Type == SensorType.Load && o.Name == "CPU Total" && (role == Role.CpuLoad || d.Has("gauge:CpuLoad"))) break;
+                        if (o.Type == SensorType.Load && o.Name == "GPU Core" && (role == Role.GpuLoad || d.Has("gauge:GpuLoad"))) break;
                         if (s.Source == "lhm" && o.HardwareId != s.HardwareId) continue;
                         if (s.Source != "lhm" && o.Kind != s.Kind) continue;
                         string label = o.Name + (o.Type == SensorType.Temperature && o.Name.IndexOf("Temp", StringComparison.OrdinalIgnoreCase) < 0 && o.Name.IndexOf("Hot", StringComparison.OrdinalIgnoreCase) < 0 && o.Name.IndexOf("Junction", StringComparison.OrdinalIgnoreCase) < 0 ? " temp" : o.Type == SensorType.Load ? " load" : o.Type == SensorType.Power ? " power" : "");
@@ -1241,14 +1296,14 @@ namespace Vitals
                 bool tall = r.Height > r.Width * 1.35f || (!wide && r.Width >= Theme.F(280) && r.Height >= Theme.F(280));
                 if (!wide && !tall && !opened)
                 {
-                    Draw.Gauge(g, new RectangleF(r.X + Theme.F(8), r.Y + Theme.F(10), r.Width - Theme.F(16), r.Height - Theme.F(14)), float.IsNaN(v) ? float.NaN : frac, col, num, unit, Title, s != null ? Sub(hub, s) : "");
+                    Draw.Gauge(g, new RectangleF(r.X + Theme.F(8), r.Y + Theme.F(10), r.Width - Theme.F(16), r.Height - Theme.F(14)), float.IsNaN(v) ? float.NaN : frac, col, num, unit, Title, s != null ? Sub(d, hub, s, false) : "");
                     return;
                 }
                 // gauge on the left (or top), details beside it
                 RectangleF gr, rest;
                 if (tall) { float gh = Math.Min(r.Width * 0.8f, r.Height * 0.38f); gr = new RectangleF(r.X, r.Y + Theme.F(6), r.Width, gh); rest = new RectangleF(r.X, gr.Bottom, r.Width, r.Bottom - gr.Bottom); }
                 else { float gw = Math.Min(r.Height * 0.78f, r.Width * 0.4f); gr = new RectangleF(r.X + Theme.F(4), r.Y + Theme.F(8), gw, r.Height - Theme.F(12)); rest = new RectangleF(gr.Right, r.Y, r.Right - gr.Right, r.Height); }
-                Draw.Gauge(g, new RectangleF(gr.X + Theme.F(6), gr.Y + Theme.F(4), gr.Width - Theme.F(12), gr.Height - Theme.F(8)), float.IsNaN(v) ? float.NaN : frac, col, num, unit, Title, s != null ? Sub(hub, s) : "");
+                Draw.Gauge(g, new RectangleF(gr.X + Theme.F(6), gr.Y + Theme.F(4), gr.Width - Theme.F(12), gr.Height - Theme.F(8)), float.IsNaN(v) ? float.NaN : frac, col, num, unit, Title, s != null ? Sub(d, hub, s, true) : "");
                 float x = rest.X + Theme.F(12), w = rest.Width - Theme.F(26), y = rest.Y + Theme.F(14);
                 float lo, avg, hi;
                 Stats(hub, s, d.RangeSeconds, out lo, out avg, out hi);
@@ -1260,11 +1315,12 @@ namespace Vitals
                 };
                 y += Pairs(g, x, y, w, items, 3) + Theme.F(2);
                 var rel = new List<KeyValuePair<string, string>>();
-                foreach (var rr in Related()) AddPick(rel, hub, rr, Label(rr));
+                foreach (var rr in Related()) { var p = hub.Pick(rr); if (p != null && p != s && !d.Shown(p, this, rr)) AddPick(rel, hub, rr, Label(rr)); }
                 bool roomy = r.Height >= Theme.F(280);
-                if (roomy) Extra(hub, s, rel);
+                if (roomy) Extra(d, hub, s, rel);
                 List<Sensor> cores = null; string coresLabel = null; SensorType coresType = SensorType.Load;
-                bool strip = roomy && PerCore(hub, out cores, out coresLabel, out coresType);
+                bool strip = roomy && !(role == Role.CpuLoad && d.Has("card:threads")) && !(role == Role.CpuClock && d.Has("card:coreclocks")) &&
+                             PerCore(hub, out cores, out coresLabel, out coresType);
                 float stripH = strip ? Theme.F(54) : 0;
                 int perRow = w > Theme.F(300) ? 3 : 2;
                 float relH = Math.Min(rest.Bottom - y - Theme.F(roomy ? 40 : 60) - stripH, Theme.F(38) * ((rel.Count + perRow - 1) / perRow));
@@ -1328,6 +1384,7 @@ namespace Vitals
 
             public override bool Available(Hub h) { var l = series(h); return l.Count > 0; }
             public override Sensor Target(Hub h) { var l = series(h); return l.Count > 0 ? l[0].S : null; }
+            public override List<Series> Lines(Hub h) { return series(h); }
 
             public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
             {
@@ -1344,7 +1401,7 @@ namespace Vitals
                     string num, unit; Units.Split(s.Type, s.Value, out num, out unit);
                     float w = Draw.Text(g, num, Theme.Bold(24), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(34), 0);
                     Draw.Text(g, unit, Theme.Font(12), Theme.Text2, r.X + Theme.F(17) + w, r.Y + Theme.F(47), 0);
-                    if (list.Count > 1) Draw.TextFit(g, list[1].Label + " " + Units.Format(list[1].S), Theme.Font(11.5f), Theme.Text3, r.X + Theme.F(14), r.Y + Theme.F(70), r.Width - Theme.F(28), 0);
+                    if (list.Count > 1 && !d.MainElsewhere(list[1].S, this)) Draw.TextFit(g, list[1].Label + " " + Units.Format(list[1].S), Theme.Font(11.5f), Theme.Text3, r.X + Theme.F(14), r.Y + Theme.F(70), r.Width - Theme.F(28), 0);
                     Draw.Spark(g, new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(92), r.Width - Theme.F(20), r.Bottom - r.Y - Theme.F(102)), hub, s, d.RangeSeconds, list[0].Color);
                     return;
                 }
@@ -1354,12 +1411,13 @@ namespace Vitals
                 var lf = Theme.Font(12); var vf = Theme.Bold(12);
                 foreach (var se in list)
                 {
-                    float need = Draw.Measure(g, se.Label + "  " + Units.Format(se.S), vf).Width + Theme.F(30);
+                    bool value = !d.MainElsewhere(se.S, this);      // a gauge already shows it: the line's name is enough
+                    float need = Draw.Measure(g, se.Label + (value ? "  " + Units.Format(se.S) : ""), vf).Width + Theme.F(30);
                     if (lx + need > r.Right - Theme.F(10)) break;
                     Draw.Dot(g, lx + Theme.F(4), r.Y + Theme.F(20), Theme.F(3.5f), se.Color);
                     lx += Theme.F(12);
-                    lx += Draw.Text(g, se.Label, lf, Theme.Text2, lx, r.Y + Theme.F(12), 0) + Theme.F(5);
-                    lx += Draw.Text(g, Units.Format(se.S), vf, Theme.Text, lx, r.Y + Theme.F(12), 0) + Theme.F(16);
+                    lx += Draw.Text(g, se.Label, lf, Theme.Text2, lx, r.Y + Theme.F(12), 0) + Theme.F(value ? 5 : 16);
+                    if (value) lx += Draw.Text(g, Units.Format(se.S), vf, Theme.Text, lx, r.Y + Theme.F(12), 0) + Theme.F(16);
                 }
                 float bottom = r.Bottom - Theme.F(8);
                 if (opened || r.Height >= Theme.F(280))
@@ -1390,6 +1448,7 @@ namespace Vitals
             public SensorTile(string sensorId) { id = sensorId; Title = "Sensor"; }
             public override bool Available(Hub h) { var s = h.Get(id); if (s != null) Title = s.Name; return s != null; }
             public override Sensor Target(Hub h) { return h.Get(id); }
+            public override Sensor Main(Hub h) { return h.Get(id); }
 
             public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
             {
@@ -1534,7 +1593,8 @@ namespace Vitals
                     Color c = type == SensorType.Load ? Theme.Load(frac) : Theme.Mix(Theme.C(0x38BDF8), Theme.C(0x9B6BFF), frac);
                     if (h > 0) Draw.FillRound(g, new RectangleF(slot.X, slot.Bottom - h, slot.Width, h), Math.Min(inner / 2, Theme.F(3)), c);
                 }
-                string foot = type == SensorType.Load ? (n > 0 ? "average " + (sum / n).ToString("0", Units.US) + "%" : "") : "";
+                // the average of all threads is the processor's load: left out when a gauge shows that
+                string foot = type == SensorType.Load && !d.MainElsewhere(hub.Pick(Role.CpuLoad), null) ? (n > 0 ? "average " + (sum / n).ToString("0", Units.US) + "%" : "") : "";
                 if (type == SensorType.Clock) { var bus = hub.Pick(Role.BusClock); if (bus != null && !float.IsNaN(bus.Value)) foot = "bus " + Units.Format(bus); }
                 Draw.Text(g, foot, Theme.Font(12), Theme.Text3, R.X + Theme.F(14), R.Bottom - Theme.F(22), 0);
                 Point m = d.mouse;
@@ -1679,7 +1739,7 @@ namespace Vitals
                             title = "Threads";
                             float sum = 0, top = float.NaN; int n = 0;
                             foreach (var c in hub.Cores) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; if (float.IsNaN(top) || c.Value > top) top = c.Value; }
-                            lines.Add(new KeyValuePair<string, string>("Average", n > 0 ? Units.Format(SensorType.Load, sum / n) : "–"));
+                            if (!d.MainElsewhere(hub.Pick(Role.CpuLoad), null)) lines.Add(new KeyValuePair<string, string>("Average", n > 0 ? Units.Format(SensorType.Load, sum / n) : "–"));
                             lines.Add(new KeyValuePair<string, string>("Busiest", Units.Format(SensorType.Load, top)));
                             strip = hub.Cores;
                             break;
@@ -1806,7 +1866,8 @@ namespace Vitals
                 AddPick(items, hub, Role.CommitLimit, "Commit limit");
                 AddPick(items, hub, Role.Cached, "Cached");
                 AddPick(items, hub, Role.Kernel, "Kernel");
-                AddPick(items, hub, Role.GpuMemLoad, "GPU memory");
+                var gm = hub.Pick(Role.GpuMemLoad);
+                if (!d.MainElsewhere(gm, null) && !d.OnChart(gm)) AddPick(items, hub, Role.GpuMemLoad, "GPU memory");
                 int per = R.Width > Theme.F(300) ? 3 : 2;
                 int fit = Math.Max(1, (int)((R.Bottom - y - Theme.F(4)) / Theme.F(38))) * per;
                 if (items.Count > fit) items.RemoveRange(fit, items.Count - fit);
@@ -1852,10 +1913,7 @@ namespace Vitals
                 AddPick(items, hub, Role.Threads, "Threads");
                 AddPick(items, hub, Role.Handles, "Handles");
                 AddPick(items, hub, Role.PowerPlan, "Power plan");
-                AddPick(items, hub, Role.DiskActive, "Disk active");
-                AddPick(items, hub, Role.CpuPower, "CPU power");
-                AddPick(items, hub, Role.GpuPower, "GPU power");
-                AddPick(items, hub, Role.GpuClock, "GPU clock");
+                if (!d.MainElsewhere(hub.Pick(Role.DiskActive), null)) AddPick(items, hub, Role.DiskActive, "Disk active");
                 items.Add(new KeyValuePair<string, string>("Sensors", hub.Sensors.Count.ToString(Units.US)));
                 int per = R.Width > Theme.F(300) ? 3 : 2;
                 float y = R.Y + Theme.F(42);
@@ -1880,6 +1938,7 @@ namespace Vitals
             string sig = string.Join(";", hub.Cfg.Layout.ToArray()) + "#" + hub.Version;
             if (shown != null && sig == shownSig && DateTime.UtcNow < shownAt.AddSeconds(3)) return shown;
             if (Width > 0) DoLayout();
+            Census();
             var set = new HashSet<string>();
             hub.Track = set;
             try
@@ -1912,6 +1971,29 @@ namespace Vitals
             var l = new List<string>();
             foreach (var t in tiles) l.Add(t.Key + "@" + t.Col + "," + t.Row + "," + t.W + "," + t.H);
             return l;
+        }
+
+        /// <summary>For the tests: the chart lines that show their value in a chart tile's header.</summary>
+        public List<string> LegendValuesForTest(string key)
+        {
+            Census();
+            var l = new List<string>();
+            foreach (var t in tiles)
+                if (t.Key == key && t.Lines(hub) != null)
+                    foreach (var se in t.Lines(hub)) if (!MainElsewhere(se.S, t)) l.Add(se.Label);
+            return l;
+        }
+
+        /// <summary>For the tests: the line under a gauge, small or with room for details.</summary>
+        public string GaugeSubForTest(string key, bool detailed)
+        {
+            Census();
+            foreach (var t in tiles)
+            {
+                var gt = t as GaugeTile;
+                if (gt != null && t.Key == key) return gt.SubText(this, detailed);
+            }
+            return null;
         }
 
         /// <summary>What a drag and drop does, for the tests.</summary>
