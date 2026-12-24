@@ -95,6 +95,13 @@ namespace Vitals
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessageW(string name);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+        /// <summary>Keeps the display (and the PC) awake, or lets them sleep again.</summary>
+        public static void KeepAwake(bool on)
+        {
+            const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x1, ES_DISPLAY_REQUIRED = 0x2;
+            try { SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS); } catch { }
+        }
         public static int RegisterWindowMessage(string name) { try { return RegisterWindowMessageW(name); } catch { return 0; } }
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);

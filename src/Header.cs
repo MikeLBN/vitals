@@ -21,7 +21,8 @@ namespace Vitals
         public Func<int> MaxRange;          // the longest range the kept history covers
         readonly Hub hub;
 
-        public event EventHandler PageChanged, RangeChanged, StatusClicked, UpdateClicked, LhmUpdateClicked;
+        public event EventHandler PageChanged, RangeChanged, StatusClicked, UpdateClicked, LhmUpdateClicked, LogoClicked;
+        public bool Dash;                   // dash mode: fullscreen, screen kept on (the logo turns it on and off)
 
         readonly List<KeyValuePair<RectangleF, Action>> hits = new List<KeyValuePair<RectangleF, Action>>();
         int hover = -1;
@@ -64,10 +65,14 @@ namespace Vitals
 
             // name
             var ir = new RectangleF(x, cy - Theme.F(11), Theme.F(22), Theme.F(22));
-            Draw.FillRound(g, ir, Theme.F(6), Theme.A(Theme.Accent, 40));
-            Draw.Icon(g, "pulse", new RectangleF(ir.X + Theme.F(3), ir.Y + Theme.F(3), ir.Width - Theme.F(6), ir.Height - Theme.F(6)), Theme.Accent);
-            x += Theme.F(30);
             var nf = Theme.Bold(16);
+            var logo = new RectangleF(ir.X - Theme.F(6), cy - Theme.F(16), Theme.F(36) + Draw.Measure(g, "Vitals", nf).Width, Theme.F(32));
+            bool lh = hover == hits.Count;
+            if (lh) Draw.FillRound(g, logo, Theme.F(8), Theme.Panel);
+            Draw.FillRound(g, ir, Theme.F(6), Dash ? Theme.Accent : Theme.A(Theme.Accent, 40));
+            Draw.Icon(g, "pulse", new RectangleF(ir.X + Theme.F(3), ir.Y + Theme.F(3), ir.Width - Theme.F(6), ir.Height - Theme.F(6)), Dash ? Color.White : Theme.Accent);
+            hits.Add(new KeyValuePair<RectangleF, Action>(logo, () => { if (LogoClicked != null) LogoClicked(this, EventArgs.Empty); }));
+            x += Theme.F(30);
             x += Draw.Text(g, "Vitals", nf, Theme.Text, x, cy - Draw.Measure(g, "Vitals", nf).Height / 2, 0) + Theme.F(26);
 
             // pages

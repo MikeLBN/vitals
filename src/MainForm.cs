@@ -77,6 +77,7 @@ namespace Vitals
             header.StatusClicked += delegate { header.SetPage(Header.SettingsPage); };
             header.UpdateClicked += delegate { InstallUpdate(); };
             header.LhmUpdateClicked += delegate { InstallLhmUpdate(); };
+            header.LogoClicked += delegate { SetDash(!dashMode); };
             settings.LhmUpdateClicked += delegate { InstallLhmUpdate(); };
             dash.SensorClicked += s => { header.SetPage(Header.SensorsPage); sensors.Select(s); };
             dash.SetupClicked += delegate { header.SetPage(Header.SettingsPage); };
@@ -114,7 +115,7 @@ namespace Vitals
             if (hub.IsRemote) return;
             var cfg = hub.Cfg;
             if (!cfg.shareEnabled) { if (hub.Share != null) hub.Share.Stop(); return; }
-            if (hub.Share == null) hub.Share = new Server();
+            if (hub.Share == null) hub.Share = new Server { Picture = WebPicture };
             if (!hub.Share.Running || hub.Share.Port != cfg.sharePort) hub.Share.Start(cfg.sharePort);
             settings.Invalidate();
         }
@@ -230,14 +231,80 @@ namespace Vitals
             th.Start();
         }
 
+        // ---- dash mode: fullscreen with the screen kept on; the logo or Esc ends it ----
+        bool dashMode;
+        FormWindowState dashPrevState;
+        Rectangle dashPrevBounds;
+        public bool DashMode { get { return dashMode; } }
+
+        public void SetDash(bool on)
+        {
+            if (on == dashMode) return;
+            dashMode = on;
+            header.Dash = on;
+            if (on)
+            {
+                dashPrevState = WindowState;
+                dashPrevBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;     // so the borderless window covers the taskbar
+                FormBorderStyle = FormBorderStyle.None;
+                Bounds = Screen.FromControl(this).Bounds;
+                TopMost = true;
+                Native.KeepAwake(true);
+            }
+            else
+            {
+                Native.KeepAwake(false);
+                TopMost = hub.Cfg.alwaysOnTop;
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = dashPrevBounds;
+                WindowState = dashPrevState == FormWindowState.Minimized ? FormWindowState.Normal : dashPrevState;
+                Native.DarkTitleBar(Handle, 0x14100E);
+            }
+            header.Invalidate();
+            dash.Relayout();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape && dashMode) { SetDash(false); return true; }
+            if (keyData == Keys.F11) { SetDash(!dashMode); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // the shared web page shows this dashboard: a hidden copy draws it at the browser's size
+        Dashboard webDash;
+
+        byte[] WebPicture(int w, int h, float dpr)
+        {
+            Bitmap bmp = null;
+            try
+            {
+                Invoke(new Action(() =>
+                {
+                    if (webDash == null) webDash = new Dashboard(hub);
+                    webDash.RangeSeconds = dash.RangeSeconds;
+                    bmp = webDash.Snapshot(w, h, dpr);
+                }));
+            }
+            catch { return null; }
+            if (bmp == null) return null;
+            using (bmp)
+            using (var ms = new System.IO.MemoryStream())
+            {
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                return ms.ToArray();
+            }
+        }
+
         void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
 
         void SaveNow()
         {
             var cfg = hub.Cfg;
-            var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            var r = dashMode ? dashPrevBounds : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             if (r.Width > 200 && r.Height > 200) { cfg.winX = r.X; cfg.winY = r.Y; cfg.winW = r.Width; cfg.winH = r.Height; }
-            cfg.winMax = WindowState == FormWindowState.Maximized;
+            cfg.winMax = dashMode ? dashPrevState == FormWindowState.Maximized : WindowState == FormWindowState.Maximized;
             cfg.Save(Config.FilePath);
         }
 
@@ -290,6 +357,7 @@ namespace Vitals
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (dashMode) SetDash(false);
             if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             SaveNow();
             hub.Updated -= OnUpdated;

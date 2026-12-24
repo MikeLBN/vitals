@@ -59,7 +59,7 @@ namespace Vitals
             Section("Sensors page: what the dashboard shows"); ShownTests();
             Section("Each reading shown once"); OnceTests();
             Section("Groups side by side, scaling to the window"); ScaleTests();
-            Section("Minimize to tray"); TrayTests();
+            Section("Minimize to tray, Dash mode"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
             Console.WriteLine();
@@ -565,6 +565,12 @@ namespace Vitals
                 Check(sv.Wanted, "knows someone is reading");
                 Check(Fetch("http://127.0.0.1:18087/vitals.json", "POST").StartsWith("405"), "read-only: POST is refused");
                 Check(Fetch("http://127.0.0.1:18087/kill?pid=7", "GET").StartsWith("404"), "nothing else is served");
+                int asked = 0; string args = null;
+                sv.Picture = (w, h, dpr) => { asked++; args = w + "x" + h + "@" + dpr; return new byte[] { 0x89, 0x50, 0x4E, 0x47 }; };
+                string png = Fetch("http://127.0.0.1:18087/dashboard.png?w=1234&h=700&dpr100=200", "GET");
+                Fetch("http://127.0.0.1:18087/dashboard.png?w=1234&h=700&dpr100=200", "GET");
+                Check(png.StartsWith("200 image/png") && args == "1234x700@2", "the dashboard picture at the page's size (" + args + ")");
+                Check(asked == 1, "drawn once for two requests within a second");
                 var own = LhmClient.OwnAddresses();
                 if (own.Count > 0) Check(Fetch("http://" + own[0] + ":18087/vitals.json", "GET").StartsWith("200"), "reachable on this PC's network address " + own[0]);
 
@@ -1025,6 +1031,14 @@ namespace Vitals
             dash.Height = 300;
             dash.Placed(1400);
             Check(dash.ScaleForTest * dash.ContentHeightForTest <= 301, "Window: the whole dashboard fits the window's height (" + dash.ScaleForTest.ToString("0.00") + ")");
+
+            // the web page's picture: the same dashboard as a window of the browser's size
+            cfg.scaleMode = 0;
+            using (var pic = dash.Snapshot(1200, 700, 1f))
+                Check(pic.Width == 1200 && pic.Height > 300, "the web page's picture is the browser's width and the dashboard's height (" + pic.Width + "×" + pic.Height + ")");
+            using (var pic2 = dash.Snapshot(600, 700, 2f))
+                Check(pic2.Width == 1200, "drawn at the screen's pixel density (600 wide at 2×: " + pic2.Width + ")");
+            Check(cfg.scaleCols == fixedCols, "a picture doesn't change the settings");
         }
 
         static void TrayTests()
@@ -1046,6 +1060,15 @@ namespace Vitals
                 f.WindowState = FormWindowState.Minimized;
                 for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
                 Check(!f.InTray && f.Visible, "with the setting off, it minimizes to the taskbar as usual");
+                f.WindowState = FormWindowState.Normal;
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                var before = f.Bounds;
+                f.SetDash(true);
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                Check(f.DashMode && f.FormBorderStyle == FormBorderStyle.None && f.Bounds == Screen.FromControl(f).Bounds, "Dash mode covers the whole screen");
+                f.SetDash(false);
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                Check(!f.DashMode && f.FormBorderStyle == FormBorderStyle.Sizable && f.Bounds == before, "and gives the window back as it was");
                 f.Close();
             }
         }

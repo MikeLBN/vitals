@@ -82,6 +82,36 @@ namespace Vitals
         // Everything inside works in those layout units; the mouse is divided by K on the way in.
         float K = 1, VW, VH;
         int ScaleMode { get { return hub.Cfg.scaleMode; } }
+        bool snapshot;          // drawing a picture for the shared web page
+        float extra = 1;        // device pixels per window pixel in that picture
+
+        /// <summary>The dashboard as a Vitals window of this size would show it (the PC's own tiles, groups, pins and
+        /// scale setting), drawn at dpr device pixels per pixel, for the shared web page. The full height, unless the
+        /// scale setting fits the whole window.</summary>
+        public Bitmap Snapshot(int width, int height, float dpr)
+        {
+            snapshot = true;
+            try
+            {
+                hover = null; open = null; openT = 0; dragging = false; drag = null; dragGroup = null; mouse = new Point(-1, -1); chartState.HoverX = -1; scroll = 0;
+                Width = width; Height = height; extra = 1;
+                layoutVersion = -1;
+                DoLayout();
+                foreach (var sc in sections) sc.T = sc.Collapsed ? 0 : 1;
+                Position(true);
+                UpdateK();
+                int h = ScaleMode == 2 ? height : Math.Max(height / 3, (int)Math.Ceiling(contentHeight * K) + 1);
+                Height = h;
+                Position(true);
+                UpdateK();
+                extra = dpr;
+                var bmp = new Bitmap(Math.Max(1, (int)(width * dpr)), Math.Max(1, (int)(h * dpr)));
+                using (var g = Graphics.FromImage(bmp))
+                    Render(new PaintEventArgs(g, new Rectangle(0, 0, bmp.Width, bmp.Height)));
+                return bmp;
+            }
+            finally { extra = 1; snapshot = false; }
+        }
 
         void UpdateK()
         {
@@ -230,20 +260,22 @@ namespace Vitals
             int fixedCols = 0;
             if (ScaleMode != 0)
             {
-                if (hub.Cfg.scaleCols < 2)
+                if (hub.Cfg.scaleCols < 2 && snapshot)
+                    fixedCols = Math.Max(2, (int)((Width - pad * 2 + gap) / (Theme.F(150) + gap)));    // a picture never changes the settings
+                else if (hub.Cfg.scaleCols < 2)
                 {
                     // the columns the window has now become the layout's columns
                     hub.Cfg.scaleCols = Math.Max(2, (int)((Width - pad * 2 + gap) / (Theme.F(150) + gap)));
                     if (LayoutChanged != null) LayoutChanged(this, EventArgs.Empty);      // saved with the settings
                 }
-                fixedCols = hub.Cfg.scaleCols;
+                if (hub.Cfg.scaleCols >= 2) fixedCols = hub.Cfg.scaleCols;
                 VW = pad * 2 + fixedCols * Theme.F(172) + (fixedCols - 1) * gap;
             }
             else VW = Width;
             float W = VW - pad * 2;
             float y = pad;
             banner = RectangleF.Empty;
-            if (!conn)
+            if (!conn && !snapshot)
             {
                 banner = new RectangleF(pad, y, W, Theme.F(66));
                 y += banner.Height + gap;
@@ -571,7 +603,7 @@ namespace Vitals
             return new RectangleF(a.X + (b.X - a.X) * e, a.Y + (b.Y - a.Y) * e, a.Width + (b.Width - a.Width) * e, a.Height + (b.Height - a.Height) * e);
         }
 
-        void StartAnim() { animLast = DateTime.UtcNow; if (!animTimer.Enabled) animTimer.Start(); }
+        void StartAnim() { if (snapshot) return; animLast = DateTime.UtcNow; if (!animTimer.Enabled) animTimer.Start(); }
 
         void Animate()
         {
@@ -940,9 +972,10 @@ namespace Vitals
             var g = e.Graphics;
             g.Clear(Theme.Bg);
             Draw.Setup(g);
-            if (K != 1) g.ScaleTransform(K, K);
+            float KD = K * extra;
+            if (KD != 1) g.ScaleTransform(KD, KD);
             g.TranslateTransform(0, -scroll);
-            var clip = new RectangleF(e.ClipRectangle.X / K, e.ClipRectangle.Y / K + scroll, e.ClipRectangle.Width / K + 2, e.ClipRectangle.Height / K + 2);
+            var clip = new RectangleF(e.ClipRectangle.X / KD, e.ClipRectangle.Y / KD + scroll, e.ClipRectangle.Width / KD + 2, e.ClipRectangle.Height / KD + 2);
 
             if (!banner.IsEmpty && banner.IntersectsWith(clip)) PaintBanner(g);
             if (tiles.Count == 0 && hub.Sensors.Count > 0)
