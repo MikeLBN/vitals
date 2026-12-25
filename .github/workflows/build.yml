@@ -143,7 +143,7 @@ jobs:
               if (Test-Path $raw) {
                 $img = [Drawing.Image]::FromFile($raw); $bmp = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
                 $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), [Drawing.GraphicsUnit]::Pixel)
-                $g.Dispose(); $img.Dispose(); $bmp.Save($out, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Write-Host "DIAG raw $($s[0]): $((Get-Item $raw).Length)"; Copy-Item $raw "$out.raw.png" -Force
+                $g.Dispose(); $img.Dispose(); $bmp.Save($out, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Write-Host "DIAG raw $($s[0]): $((Get-Item $raw).Length)"
               }
               Write-Host "web page picture $($s[0]): $(if (Test-Path $out) { (Get-Item $out).Length } else { 'missing' })"
             }
