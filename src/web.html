@@ -68,7 +68,9 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0
   td:first-child{white-space:normal;overflow-wrap:anywhere}
   tr.hw td{white-space:nowrap}
   #procPage .opt{display:none}
-  #procPage td .ttl{max-width:58vw;display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #procPage tr:not(.hw) td:first-child{max-width:0;width:100%}
+  .btn.end{padding:2px 7px}
+  #procPage td .ttl{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
 @media (max-width:640px) and (orientation:landscape),(max-height:500px){header{height:44px}}
 @media (max-width:420px){.tab{padding:5px 7px;font-size:12.5px}.pill{display:none}}
