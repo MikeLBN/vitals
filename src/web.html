@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Vitals</title>
 <style>
 :root{--bg:#0e1014;--panel:#171a21;--panel2:#1f232c;--line:#262b35;--text:#e8eaf0;--text2:#a5abb8;--text3:#6b7280;--accent:#6c8cff;--good:#3ecf8e;--warn:#f5a524;--bad:#f25c5c}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
-header{display:flex;align-items:center;gap:6px;height:56px;padding:0 14px 0 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+header{display:flex;align-items:center;gap:6px;height:56px;padding:0 max(14px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
 .logo{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:8px;cursor:pointer;user-select:none;margin-right:16px}
 .logo:hover{background:var(--panel)}
 .logo .mark{width:22px;height:22px;border-radius:6px;background:rgba(108,140,255,.16);display:flex;align-items:center;justify-content:center}
@@ -22,9 +22,9 @@ body.dash .logo .mark path{stroke:#fff}
 .grow{flex:1}
 .pill{display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:99px;padding:5px 12px;color:var(--text2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--text3);flex:none}
-#dashPage{line-height:0}
-#dash{display:block;width:100%;height:auto}
-.page{padding:16px 18px 40px}
+#dashPage{line-height:0;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#dash{display:block;width:100%;height:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.page{padding:16px max(18px,env(safe-area-inset-right)) 40px max(18px,env(safe-area-inset-left))}
 .bar{display:flex;align-items:center;gap:12px;margin-bottom:12px}
 input[type=search]{background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:7px 10px;font:inherit;font-size:13px;width:280px;max-width:100%;outline:none}
 input[type=search]:focus{border-color:var(--accent)}
@@ -36,7 +36,22 @@ tr.hw td{color:var(--text2);font-weight:600;font-size:11.5px;text-transform:uppe
 td.dim,span.dim{color:var(--text3)}
 .err{margin:16px 18px;background:var(--panel);border-radius:12px;padding:14px 16px;color:var(--warn);display:none;line-height:1.4}
 video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0;right:0}
-@media (max-width:640px){.logo b{display:none}.logo{margin-right:4px}#status{display:none}}
+@media (max-width:640px){
+  header{height:48px;gap:2px}
+  .logo b{display:none}.logo{margin-right:4px;padding:4px}
+  .tab{padding:5px 9px;font-size:13px}
+  .pill{padding:5px 8px}#status{display:none}
+  .page{padding-top:10px;padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
+  input[type=search]{width:100%}
+  table{font-size:12.5px;table-layout:fixed}
+  th,td{padding:6px 5px}
+  td:first-child{white-space:normal;overflow-wrap:anywhere}
+  #sensPage th:first-child{width:auto}#sensPage th.num{width:21%}#sensPage th.num:nth-child(2){width:24%}
+  #procPage .opt{display:none}
+  #procPage th.num{width:24%}
+  #procPage td .ttl{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (max-width:640px) and (orientation:landscape),(max-height:500px){header{height:44px}}
 </style>
 </head>
 <body>
@@ -128,8 +143,8 @@ function render() {
 
   // processes
   if (d.processes) {
-    var cols = [["name", "Name"], ["pid", "PID"], ["cpu", "CPU"], ["mem", "Memory"], ["io", "I/O"], ["threads", "Threads"]];
-    $("procHead").innerHTML = cols.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] == "name" ? "" : ' class="num"') + '>' + c[1] + (procSort.key == c[0] ? (procSort.desc ? " ▾" : " ▴") : "") + '</th>'; }).join("");
+    var cols = [["name", "Name"], ["pid", "PID", 1], ["cpu", "CPU"], ["mem", "Memory"], ["io", "I/O", 1], ["threads", "Threads", 1]];
+    $("procHead").innerHTML = cols.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] == "name" ? "" : ' class="num' + (c[2] ? ' opt' : '') + '"') + '>' + c[1] + (procSort.key == c[0] ? (procSort.desc ? " ▾" : " ▴") : "") + '</th>'; }).join("");
     var pf = $("procFilter").value.toLowerCase();
     // one row per program (several instances summed), apps (with a window) first, like Task Manager
     var groups = {}, list = [];
@@ -144,9 +159,9 @@ function render() {
     list.sort(function (a, b) { var x = a[procSort.key], y = b[procSort.key]; if (x == null) x = -1; if (y == null) y = -1; var r = typeof x == "string" ? x.localeCompare(y) : x - y; return procSort.desc ? -r : r; });
     function row(p) {
       var m = bytes(p.mem), io = bytes(p.io);
-      return '<tr><td>' + esc(p.name) + (p.n > 1 ? ' <span class="dim">×' + p.n + '</span>' : '') + (p.title ? ' <span class="dim">' + esc(p.title) + '</span>' : '') +
-        '</td><td class="num dim">' + (p.pid == null ? "" : p.pid) + '</td><td class="num">' + p.cpu.toFixed(1) + ' %</td><td class="num">' + m[0] + " " + m[1] +
-        '</td><td class="num">' + (p.io > 0 ? io[0] + " " + io[1] + "/s" : "–") + '</td><td class="num dim">' + p.threads + '</td></tr>';
+      return '<tr><td>' + esc(p.name) + (p.n > 1 ? ' <span class="dim">×' + p.n + '</span>' : '') + (p.title ? ' <span class="dim ttl">' + esc(p.title) + '</span>' : '') +
+        '</td><td class="num dim opt">' + (p.pid == null ? "" : p.pid) + '</td><td class="num">' + p.cpu.toFixed(1) + ' %</td><td class="num">' + m[0] + " " + m[1] +
+        '</td><td class="num opt">' + (p.io > 0 ? io[0] + " " + io[1] + "/s" : "–") + '</td><td class="num dim opt">' + p.threads + '</td></tr>';
     }
     var apps = list.filter(function (p) { return p.app; }), bg = list.filter(function (p) { return !p.app; });
     var html2 = "";
@@ -162,7 +177,7 @@ function render() {
 function picture() {
   clearTimeout(picTimer);
   if (document.hidden || page != "dash") return;
-  var w = document.documentElement.clientWidth, h = window.innerHeight - document.querySelector("header").offsetHeight;
+  var w = Math.round($("dash").getBoundingClientRect().width) || document.documentElement.clientWidth, h = window.innerHeight - document.querySelector("header").offsetHeight;
   var dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
   var img = new Image();
   img.onload = function () { $("dash").src = img.src; picTimer = setTimeout(picture, 1000); };
@@ -204,6 +219,8 @@ function show(p) {
   $("sensPage").style.display = p == "sens" ? "" : "none";
   $("procPage").style.display = p == "proc" ? "" : "none";
   if (p == "dash") picture(); else clearTimeout(picTimer);
+  var hash = {dash: "", sens: "#sensors", proc: "#processes"}[p];
+  if (location.hash != hash && history.replaceState) history.replaceState(null, "", hash || location.pathname);
   poll();
 }
 
@@ -249,8 +266,8 @@ $("procHead").addEventListener("click", function (e) {
 });
 $("procFilter").addEventListener("input", function () { if (data) render(); });
 $("sensFilter").addEventListener("input", function () { if (data) render(); });
-poll();
-picture();
+var start = {"#sensors": "sens", "#processes": "proc"}[location.hash];
+if (start) show(start); else { poll(); picture(); }
 </script>
 </body>
 </html>

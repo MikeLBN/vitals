@@ -89,7 +89,8 @@ jobs:
         shell: pwsh
         run: |
           # portable settings next to the exe: turn sharing on
-          Set-Content Vitals.settings.json '{"shareEnabled":true,"sharePort":8086,"autoUpdateCheck":false}' -Encoding UTF8
+          # Scale to window (Width, 5 columns) is on, so the phone pictures show that a phone gets its own columns anyway
+          Set-Content Vitals.settings.json '{"shareEnabled":true,"sharePort":8086,"autoUpdateCheck":false,"scaleMode":1,"scaleCols":5}' -Encoding UTF8
           $p = Start-Process .\Vitals.exe -PassThru
           Start-Sleep 12
           $p.Refresh(); $cpu0 = $p.TotalProcessorTime
@@ -117,9 +118,20 @@ jobs:
           New-Item -ItemType Directory -Force previews | Out-Null
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           if (Test-Path $edge) {
-            & $edge --headless=new --disable-gpu --hide-scrollbars --window-size=1440,1300 --virtual-time-budget=6000 --screenshot="$PWD\previews\web-dashboard.png" http://127.0.0.1:8086/ 2>$null
-            Start-Sleep 3
-            Write-Host "web page picture: $(Test-Path previews\web-dashboard.png)"
+            # the page on a desktop, and on a phone upright (390x844 at 3x) and sideways, with each tab
+            $shots = @(
+              @('web-dashboard.png', '1440,1300', '1', ''),
+              @('web-phone.png', '390,844', '3', ''),
+              @('web-phone-sideways.png', '844,390', '3', ''),
+              @('web-phone-sensors.png', '390,844', '3', '#sensors'),
+              @('web-phone-processes.png', '390,844', '3', '#processes'))
+            foreach ($s in $shots) {
+              $out = "$PWD\previews\$($s[0])"
+              $prof = Join-Path $env:RUNNER_TEMP ("edge-" + $s[0])
+              Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$($s[1])", "--force-device-scale-factor=$($s[2])", '--virtual-time-budget=7000', "--screenshot=$out", "http://127.0.0.1:8086/$($s[3])" -Wait
+              for ($i = 0; $i -lt 20 -and -not (Test-Path $out); $i++) { Start-Sleep 1 }
+              Write-Host "web page picture $($s[0]): $(if (Test-Path $out) { (Get-Item $out).Length } else { 'missing' })"
+            }
           }
 
           # a second window that watches this PC through the sharing

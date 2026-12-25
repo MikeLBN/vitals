@@ -81,8 +81,9 @@ namespace Vitals
         // Scale to window: the layout keeps its columns at a set width (VW) and is drawn K times bigger or smaller.
         // Everything inside works in those layout units; the mouse is divided by K on the way in.
         float K = 1, VW, VH;
-        int ScaleMode { get { return hub.Cfg.scaleMode; } }
+        int ScaleMode { get { return snapshot && fitPage ? 0 : hub.Cfg.scaleMode; } }
         bool snapshot;          // drawing a picture for the shared web page
+        bool fitPage;           // that picture is for a page too small for the PC's scale setting (a phone): reflow instead
         float extra = 1;        // device pixels per window pixel in that picture
 
         /// <summary>The dashboard as a Vitals window of this size would show it (the PC's own tiles, groups, pins and
@@ -95,22 +96,30 @@ namespace Vitals
             {
                 hover = null; open = null; openT = 0; dragging = false; drag = null; dragGroup = null; mouse = new Point(-1, -1); chartState.HoverX = -1; scroll = 0;
                 Width = width; Height = height; extra = 1;
-                layoutVersion = -1;
-                DoLayout();
-                foreach (var sc in sections) sc.T = sc.Collapsed ? 0 : 1;
-                Position(true);
-                UpdateK();
+                fitPage = false;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    layoutVersion = -1;
+                    DoLayout();
+                    foreach (var sc in sections) sc.T = sc.Collapsed ? 0 : 1;
+                    Position(true);
+                    UpdateK();
+                    // a phone (or any page where the PC's scale setting would shrink the tiles) gets its own columns
+                    if (pass == 0 && hub.Cfg.scaleMode != 0 && K < 0.85f) fitPage = true; else break;
+                }
                 int h = ScaleMode == 2 ? height : Math.Max(height / 3, (int)Math.Ceiling(contentHeight * K) + 1);
                 Height = h;
                 Position(true);
                 UpdateK();
+                // keep the picture to about 8 million pixels: a long dashboard on a phone is drawn a little less sharp
+                dpr = Math.Max(1f, Math.Min(dpr, (float)Math.Sqrt(8e6 / ((double)width * h))));
                 extra = dpr;
                 var bmp = new Bitmap(Math.Max(1, (int)(width * dpr)), Math.Max(1, (int)(h * dpr)));
                 using (var g = Graphics.FromImage(bmp))
                     Render(new PaintEventArgs(g, new Rectangle(0, 0, bmp.Width, bmp.Height)));
                 return bmp;
             }
-            finally { extra = 1; snapshot = false; }
+            finally { extra = 1; snapshot = false; fitPage = false; layoutVersion = -1; }
         }
 
         void UpdateK()
@@ -381,8 +390,30 @@ namespace Vitals
         {
             var used = new List<bool[]>();
             var later = new List<Tile>();
+            if (snapshot)
+            {
+                // a page narrower than the layout: every tile in reading order, so nothing jumps ahead of its row
+                bool fits = true;
+                foreach (var t in sc.Tiles) { Point q; if (want.TryGetValue(t, out q) && q.X + Math.Min(Cols(t.Size), cols) > cols) fits = false; }
+                if (!fits)
+                {
+                    var order = new List<Tile>(sc.Tiles);
+                    order.Sort((a, b) =>
+                    {
+                        Point pa, pb; bool ha = want.TryGetValue(a, out pa), hb = want.TryGetValue(b, out pb);
+                        if (ha != hb) return ha ? -1 : 1;
+                        if (ha && pa.Y != pb.Y) return pa.Y.CompareTo(pb.Y);
+                        if (ha && pa.X != pb.X) return pa.X.CompareTo(pb.X);
+                        return a.Index.CompareTo(b.Index);
+                    });
+                    foreach (var t in order) { t.W = Math.Min(Cols(t.Size), cols); t.H = Rows(t.Size); }
+                    later = order;
+                    want = new Dictionary<Tile, Point>();
+                }
+            }
             foreach (var t in sc.Tiles)
             {
+                if (later.Contains(t)) continue;
                 t.W = Math.Min(Cols(t.Size), cols); t.H = Rows(t.Size);
                 Point p;
                 if (want.TryGetValue(t, out p) && p.X + t.W <= cols && Free(used, p.Y, p.X, t.W, t.H)) { Mark(used, p.X, p.Y, t.W, t.H); t.Col = p.X; t.Row = p.Y; }

@@ -1039,6 +1039,23 @@ namespace Vitals
             using (var pic2 = dash.Snapshot(600, 700, 2f))
                 Check(pic2.Width == 1200, "drawn at the screen's pixel density (600 wide at 2×: " + pic2.Width + ")");
             Check(cfg.scaleCols == fixedCols, "a picture doesn't change the settings");
+
+            // a phone: the PC's scale setting would shrink everything, so the page gets its own columns
+            cfg.scaleMode = 1;
+            using (var pic = dash.Snapshot(1400, 800, 1f))
+                Check(dash.ColumnsForTest == fixedCols, "a wide browser keeps the PC's Width setting (" + dash.ColumnsForTest + " columns)");
+            using (var pic = dash.Snapshot(390, 844, 3f))
+            {
+                Check(dash.ColumnsForTest == 2 && dash.ScaleForTest >= 0.85f, "a phone upright gets 2 full-size columns (" + dash.ColumnsForTest + ", " + dash.ScaleForTest.ToString("0.00") + "×)");
+                Check((long)pic.Width * pic.Height <= 8100000 && pic.Width >= 390 * 2, "a long phone picture stays near 8 million pixels (" + pic.Width + "×" + pic.Height + ")");
+            }
+            using (var pic = dash.Snapshot(844, 390, 3f))
+                Check(dash.ColumnsForTest >= 4 && dash.ScaleForTest >= 0.85f, "sideways it gets " + dash.ColumnsForTest + " columns");
+            cfg.scaleMode = 2;
+            using (var pic = dash.Snapshot(390, 844, 2f))
+                Check(dash.ColumnsForTest == 2 && pic.Height > 844 * 2, "Window on a phone scrolls instead of shrinking to fit");
+            Check(cfg.scaleCols == fixedCols && cfg.scaleMode == 2, "and the settings stay as they were");
+            cfg.scaleMode = 0;
         }
 
         static void TrayTests()

@@ -67,7 +67,7 @@ Each watched PC gets its own window and its own settings file next to the exe (`
 **Settings › Sharing › Share this PC** makes Vitals answer on port 8086 (changeable):
 
 - Other PCs' Vitals can watch this one with `--host`.
-- Any browser on your network can open `http://<this PC's address>:8086` for the same dashboard: this PC's own tiles, sizes, groups, pins and scale setting, drawn by Vitals at the browser's size and refreshed every second, plus the Sensors and Processes lists. View-only, and it pauses while the browser tab is hidden.
+- Any browser on your network can open `http://<this PC's address>:8086` for the same dashboard: this PC's own tiles, sizes, groups, pins and scale setting, drawn by Vitals at the browser's size and refreshed every second, plus the Sensors and Processes lists. A phone gets its own columns at full size, upright or sideways, and compact lists. View-only, and it pauses while the browser tab is hidden.
 
 Sharing is **read-only**: nothing can be ended or changed from another PC or the web page. Remote control (ending processes, priority) could come later, behind a password. Vitals doesn't need administrator rights to share; it builds the shared data only while something is reading it.
 
