@@ -125,11 +125,22 @@ jobs:
               @('web-phone-sideways.png', '844,390', '3', ''),
               @('web-phone-sensors.png', '390,844', '3', '#sensors'),
               @('web-phone-processes.png', '390,844', '3', '#processes'))
+            # a browser window can't be narrower than about 500 pixels, so the page goes in a frame of the phone's size
+            Add-Type -AssemblyName System.Drawing
             foreach ($s in $shots) {
               $out = "$PWD\previews\$($s[0])"
               $prof = Join-Path $env:RUNNER_TEMP ("edge-" + $s[0])
-              Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$($s[1])", "--force-device-scale-factor=$($s[2])", '--virtual-time-budget=7000', "--screenshot=$out", "http://127.0.0.1:8086/$($s[3])" -Wait
-              for ($i = 0; $i -lt 20 -and -not (Test-Path $out); $i++) { Start-Sleep 1 }
+              $wh = $s[1].Split(','); $w = [int]$wh[0]; $h = [int]$wh[1]; $k = [int]$s[2]
+              $frame = Join-Path $env:RUNNER_TEMP ("frame-" + $s[0] + ".html")
+              Set-Content $frame "<!doctype html><body style='margin:0;background:#000'><iframe src='http://127.0.0.1:8086/$($s[3])' style='border:0;display:block;width:$($w)px;height:$($h)px'></iframe>" -Encoding UTF8
+              $raw = "$out.raw.png"
+              Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$([Math]::Max($w, 600)),$($h + 40)", "--force-device-scale-factor=$k", '--virtual-time-budget=8000', "--screenshot=$raw", ([Uri]$frame).AbsoluteUri -Wait
+              for ($i = 0; $i -lt 20 -and -not (Test-Path $raw); $i++) { Start-Sleep 1 }
+              if (Test-Path $raw) {
+                $img = [Drawing.Image]::FromFile($raw); $bmp = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
+                $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), [Drawing.GraphicsUnit]::Pixel)
+                $g.Dispose(); $img.Dispose(); $bmp.Save($out, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Remove-Item $raw
+              }
               Write-Host "web page picture $($s[0]): $(if (Test-Path $out) { (Get-Item $out).Length } else { 'missing' })"
             }
           }
