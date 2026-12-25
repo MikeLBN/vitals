@@ -418,6 +418,19 @@ namespace Vitals
                         return a.Index.CompareTo(b.Index);
                     });
                     foreach (var t in order) { t.W = Math.Min(Cols(t.Size), cols); t.H = Rows(t.Size); }
+                    if (phonePage)
+                    {
+                        // an odd run of small tiles before a wider one would leave a single empty cell beside it:
+                        // the last small tile of the run takes that cell too
+                        int run = 0;
+                        for (int i = 0; i <= order.Count; i++)
+                        {
+                            bool small = i < order.Count && order[i].W == 1 && order[i].H == 1;
+                            if (small) { run++; continue; }
+                            if (run % 2 == 1 && i < order.Count) order[i - 1].W = Math.Min(2, cols);
+                            run = 0;
+                        }
+                    }
                     later = order;
                     want = new Dictionary<Tile, Point>();
                 }

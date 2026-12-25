@@ -220,16 +220,22 @@ function render() {
 }
 
 // ---- the dashboard: the sharing PC draws it at this page's size ----
+// the width the dashboard has on this page: the page's own width less any notch padding (an image without a picture yet has none)
+function pageWidth() {
+  var p = $("dashPage"), cs = getComputedStyle(p);
+  var w = (p.clientWidth || document.documentElement.clientWidth || window.innerWidth) - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+  return Math.max(240, Math.round(w));
+}
 function picture() {
   clearTimeout(picTimer);
   if (document.hidden || page != "dash") return;
-  var w = Math.round($("dash").getBoundingClientRect().width) || document.documentElement.clientWidth, h = window.innerHeight - document.querySelector("header").offsetHeight;
+  var w = pageWidth(), h = window.innerHeight - document.querySelector("header").offsetHeight;
   var dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
   var img = new Image();
   img.onload = function () {
     $("dash").src = img.src;
     // the page changed size meanwhile (turned sideways, a frame that settled late): draw it again for the new size now
-    var now = Math.round($("dash").getBoundingClientRect().width) || document.documentElement.clientWidth;
+    var now = pageWidth();
     picTimer = setTimeout(picture, Math.abs(now - w) > 2 ? 50 : 1000);
   };
   img.onerror = function () { picTimer = setTimeout(picture, 3000); };
