@@ -88,6 +88,7 @@ namespace Vitals
         int ScaleMode { get { return snapshot && fitPage ? 0 : hub.Cfg.scaleMode; } }
         bool snapshot;          // drawing a picture for the shared web page
         bool fitPage;           // that picture is for a page too small for the PC's scale setting (a phone): reflow instead
+        bool phonePage;         // a phone, upright or sideways: its own even number of columns, filled in reading order
         float extra = 1;        // device pixels per window pixel in that picture
 
         /// <summary>The dashboard as a Vitals window of this size would show it (the PC's own tiles, groups, pins and
@@ -102,7 +103,8 @@ namespace Vitals
             {
                 hover = null; open = null; openT = 0; dragging = false; drag = null; dragGroup = null; mouse = new Point(-1, -1); chartState.HoverX = -1; scroll = 0;
                 Width = width; Height = height; extra = 1;
-                fitPage = false;
+                phonePage = Math.Min(width, height) <= 500;
+                fitPage = phonePage;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     layoutVersion = -1;
@@ -111,7 +113,7 @@ namespace Vitals
                     Position(true);
                     UpdateK();
                     // a phone (or any page where the PC's scale setting would shrink the tiles) gets its own columns
-                    if (pass == 0 && hub.Cfg.scaleMode != 0 && K < 0.85f) fitPage = true; else break;
+                    if (pass == 0 && !fitPage && hub.Cfg.scaleMode != 0 && K < 0.85f) fitPage = true; else break;
                 }
                 int h = ScaleMode == 2 ? height : Math.Max(height / 3, (int)Math.Ceiling(contentHeight * K) + 1);
                 Height = h;
@@ -125,7 +127,7 @@ namespace Vitals
                     Render(new PaintEventArgs(g, new Rectangle(0, 0, bmp.Width, bmp.Height)));
                 return bmp;
             }
-            finally { Theme.K = dpi; extra = 1; snapshot = false; fitPage = false; layoutVersion = -1; }
+            finally { Theme.K = dpi; extra = 1; snapshot = false; fitPage = false; phonePage = false; layoutVersion = -1; }
         }
 
         void UpdateK()
@@ -299,6 +301,7 @@ namespace Vitals
             }
             gridTop = y;
             cols = fixedCols > 0 ? fixedCols : Math.Max(2, (int)((W + gap) / (Theme.F(150) + gap)));
+            if (snapshot && phonePage && cols > 2 && cols % 2 == 1) cols--;     // wide and big tiles pair up, so no column is left over
             cellW = (W - gap * (cols - 1)) / cols;
             cellH = Math.Max(Theme.F(164), Math.Min(Theme.F(196), cellW * 1.0f));
             foreach (var sc in sections)
@@ -330,7 +333,7 @@ namespace Vitals
         {
             // the part outside groups is full width; each group is as wide as its tiles, and groups sit side by side
             // while they fit. While a tile or a group is being dragged, every group is full width, one under the other.
-            bool stacked = dragging || dragGroup != null;
+            bool stacked = dragging || dragGroup != null || (snapshot && phonePage);     // a phone: groups one under the other, full width
             float y = gridTop, shelfY = gridTop, shelfBottom = gridTop;
             int shelfX = 0;
             foreach (var sc in sections)
@@ -401,7 +404,7 @@ namespace Vitals
             if (snapshot)
             {
                 // a page narrower than the layout: every tile in reading order, so nothing jumps ahead of its row
-                bool fits = true;
+                bool fits = !phonePage;      // a phone: always in reading order, so the PC's gaps don't leave holes
                 foreach (var t in sc.Tiles) { Point q; if (want.TryGetValue(t, out q) && q.X + Math.Min(Cols(t.Size), cols) > cols) fits = false; }
                 if (!fits)
                 {

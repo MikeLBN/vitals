@@ -123,6 +123,8 @@ jobs:
               @('web-dashboard.png', '1440,1300', '1', ''),
               @('web-phone.png', '390,844', '3', ''),
               @('web-phone-sideways.png', '844,390', '3', ''),
+              @('web-phone-small.png', '360,780', '3', ''),
+              @('web-phone-large-sideways.png', '932,430', '3', ''),
               @('web-phone-sensors.png', '390,844', '3', '#sensors'),
               @('web-phone-processes.png', '390,844', '3', '#processes'),
               @('web-phone-controls.png', '390,844', '3', '#controls'))

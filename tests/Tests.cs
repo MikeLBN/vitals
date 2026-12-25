@@ -1055,7 +1055,10 @@ namespace Vitals
                 Check(dash.ColumnsForTest == 2 && Math.Abs(dash.CellWidthForTest - 171) < 2 && Theme.K == 1.5f, "the PC's display scaling doesn't enlarge it (cells " + dash.CellWidthForTest.ToString("0") + " px)");
             Theme.K = 1f;
             using (var pic = dash.Snapshot(844, 390, 3f))
-                Check(dash.ColumnsForTest >= 4 && dash.ScaleForTest >= 0.85f, "sideways it gets " + dash.ColumnsForTest + " columns");
+                Check(dash.ColumnsForTest == 4 && dash.ScaleForTest >= 0.99f, "sideways it gets 4 full-width columns (" + dash.ColumnsForTest + ")");
+            foreach (var wh in new[] { new[] { 360, 692 }, new[] { 430, 880 }, new[] { 740, 316 }, new[] { 932, 386 } })
+                using (var pic = dash.Snapshot(wh[0], wh[1], 1f))
+                    Check(dash.ColumnsForTest % 2 == 0 && Math.Abs(dash.ScaleForTest - 1) < 0.01f && pic.Width == wh[0], wh[0] + "×" + wh[1] + ": " + dash.ColumnsForTest + " columns across the whole width");
             cfg.scaleMode = 2;
             using (var pic = dash.Snapshot(390, 844, 2f))
                 Check(dash.ColumnsForTest == 2 && pic.Height > 844 * 2, "Window on a phone scrolls instead of shrinking to fit");
