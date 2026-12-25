@@ -82,6 +82,17 @@ namespace Vitals
             Check(Units.Format(SensorType.Latency, 12.4f) == "12 ms" && Units.Format(SensorType.Latency, 3.26f) == "3.3 ms" && Units.Format(SensorType.Fps, 143.6f) == "144 FPS", "latency and FPS units");
             Check(!Units.Charted(SensorType.Level, "Volume", "win:audio/volume"), "volume isn't charted");
 
+            // readings that come and go within one pixel column of a chart (FPS when nothing draws, a ping that times out)
+            {
+                var hub = new Hub(new Config());
+                for (int i = 0; i < 400; i++)
+                    hub.Apply(new List<Reading> { new Reading { Id = "win:fps", Name = "FPS", HardwareId = "win/fps", HardwareName = "FPS", Type = SensorType.Fps, Kind = HardwareKind.Windows, Source = "win", Value = i % 3 == 1 ? float.NaN : 60 + i % 7 } }, i * 0.05);
+                bool ok = true;
+                try { using (var b = new System.Drawing.Bitmap(120, 60)) using (var g = System.Drawing.Graphics.FromImage(b)) Draw.Spark(g, new System.Drawing.RectangleF(0, 0, 30, 60), hub, hub.Get("win:fps"), 300, System.Drawing.Color.White); }
+                catch (Exception ex) { ok = false; Console.WriteLine("         " + ex.GetType().Name + " " + ex.Message); }
+                Check(ok, "a chart of readings with gaps draws (crashed the window in the first build of this release)");
+            }
+
             if (Type.GetType("Mono.Runtime") != null) { Console.WriteLine("         (the rest needs Windows)"); return; }
             var plans = PowerCtl.Plans();
             string active = PowerCtl.ActivePlan();

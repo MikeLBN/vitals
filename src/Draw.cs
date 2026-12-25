@@ -381,7 +381,13 @@ namespace Vitals
                     acc = 0; n = 0;
                 }
                 col = c;
-                if (float.IsNaN(v)) { cur = null; continue; }
+                if (float.IsNaN(v))
+                {
+                    // a gap: finish the column so far, then start a new line after it
+                    if (n > 0 && cur != null) cur.Add(new PointF(colX, Y(Units.Display(s.Type, (float)(acc / n)), plot, lo, hi)));
+                    acc = 0; n = 0; cur = null;
+                    continue;
+                }
                 if (cur == null) { cur = new List<PointF>(); segs.Add(cur); }
                 acc += v; n++; colX = x;
             }
