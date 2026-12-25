@@ -92,6 +92,8 @@ namespace Vitals
         public Bitmap Snapshot(int width, int height, float dpr)
         {
             snapshot = true;
+            float dpi = Theme.K;
+            Theme.K = 1;        // the page's own pixels: the browser's pixel density (dpr) makes it sharp, not this PC's display scaling
             try
             {
                 hover = null; open = null; openT = 0; dragging = false; drag = null; dragGroup = null; mouse = new Point(-1, -1); chartState.HoverX = -1; scroll = 0;
@@ -119,7 +121,7 @@ namespace Vitals
                     Render(new PaintEventArgs(g, new Rectangle(0, 0, bmp.Width, bmp.Height)));
                 return bmp;
             }
-            finally { extra = 1; snapshot = false; fitPage = false; layoutVersion = -1; }
+            finally { Theme.K = dpi; extra = 1; snapshot = false; fitPage = false; layoutVersion = -1; }
         }
 
         void UpdateK()
@@ -2113,6 +2115,7 @@ namespace Vitals
         public float ScaleForTest { get { return K; } }
         public float ContentHeightForTest { get { return contentHeight; } }
         public int ColumnsForTest { get { return cols; } }
+        public float CellWidthForTest { get { return cellW; } }
 
         /// <summary>For the tests: the chart lines that show their value in a chart tile's header.</summary>
         public List<string> LegendValuesForTest(string key)

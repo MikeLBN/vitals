@@ -1049,6 +1049,10 @@ namespace Vitals
                 Check(dash.ColumnsForTest == 2 && dash.ScaleForTest >= 0.85f, "a phone upright gets 2 full-size columns (" + dash.ColumnsForTest + ", " + dash.ScaleForTest.ToString("0.00") + "×)");
                 Check((long)pic.Width * pic.Height <= 8100000 && pic.Width >= 390 * 2, "a long phone picture stays near 8 million pixels (" + pic.Width + "×" + pic.Height + ")");
             }
+            Theme.K = 1.5f;     // a PC at 150 % display scaling: the phone's picture is the same
+            using (var pic = dash.Snapshot(390, 844, 3f))
+                Check(dash.ColumnsForTest == 2 && Math.Abs(dash.CellWidthForTest - 171) < 2 && Theme.K == 1.5f, "the PC's display scaling doesn't enlarge it (cells " + dash.CellWidthForTest.ToString("0") + " px)");
+            Theme.K = 1f;
             using (var pic = dash.Snapshot(844, 390, 3f))
                 Check(dash.ColumnsForTest >= 4 && dash.ScaleForTest >= 0.85f, "sideways it gets " + dash.ColumnsForTest + " columns");
             cfg.scaleMode = 2;

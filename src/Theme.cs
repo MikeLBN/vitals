@@ -73,7 +73,7 @@ namespace Vitals
         static Font Get(float px, bool bold)
         {
             Families();
-            string key = px.ToString("0.0") + (bold ? "b" : "");
+            string key = (px * K).ToString("0.0") + (bold ? "b" : "");
             Font f;
             if (!fonts.TryGetValue(key, out f))
             {

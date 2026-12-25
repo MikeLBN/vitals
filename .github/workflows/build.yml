@@ -134,8 +134,12 @@ jobs:
               $frame = Join-Path $env:RUNNER_TEMP ("frame-" + $s[0] + ".html")
               Set-Content $frame "<!doctype html><body style='margin:0;background:#000'><iframe src='http://127.0.0.1:8086/$($s[3])' style='border:0;display:block;width:$($w)px;height:$($h)px'></iframe>" -Encoding UTF8
               $raw = "$out.raw.png"
-              Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$([Math]::Max($w, 600)),$($h + 40)", "--force-device-scale-factor=$k", '--virtual-time-budget=8000', "--screenshot=$raw", ([Uri]$frame).AbsoluteUri -Wait
-              for ($i = 0; $i -lt 20 -and -not (Test-Path $raw); $i++) { Start-Sleep 1 }
+              for ($try = 0; $try -lt 3; $try++) {
+                if (Test-Path $raw) { Remove-Item $raw }
+                Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$([Math]::Max($w, 600)),$($h + 40)", "--force-device-scale-factor=$k", '--virtual-time-budget=10000', "--screenshot=$raw", ([Uri]$frame).AbsoluteUri -Wait
+                for ($i = 0; $i -lt 20 -and -not (Test-Path $raw); $i++) { Start-Sleep 1 }
+                if ((Test-Path $raw) -and (Get-Item $raw).Length -gt 60000) { break }     # an empty page (the data hadn't come yet): again
+              }
               if (Test-Path $raw) {
                 $img = [Drawing.Image]::FromFile($raw); $bmp = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
                 $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), [Drawing.GraphicsUnit]::Pixel)
