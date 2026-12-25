@@ -93,6 +93,20 @@ namespace Vitals
                 Check(ok, "a chart of readings with gaps draws (crashed the window in the first build of this release)");
             }
 
+            // a gauge's text stays inside its tile at any proportions (wide tiles on a phone held sideways cut it off)
+            {
+                int bad = 0; string first = null;
+                using (var b = new System.Drawing.Bitmap(10, 10)) using (var g = System.Drawing.Graphics.FromImage(b))
+                    for (int w = 110; w <= 460; w += 10)
+                        for (int h = 110; h <= 240; h += 10)
+                        {
+                            var box = new System.Drawing.RectangleF(0, 0, w, h);
+                            float size = Draw.GaugeSize(g, box, "CPU clock", "max 100 %");
+                            if (Draw.GaugeBottom(g, box, size, "max 100 %") > h + 0.5f) { bad++; if (first == null) first = w + "×" + h; }
+                        }
+                Check(bad == 0, "a gauge's name and min / max line fit its tile at every size from 110×110 to 460×240" + (first != null ? " (not at " + first + ")" : ""));
+            }
+
             if (Type.GetType("Mono.Runtime") != null) { Console.WriteLine("         (the rest needs Windows)"); return; }
             var plans = PowerCtl.Plans();
             string active = PowerCtl.ActivePlan();

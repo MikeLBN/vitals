@@ -85,7 +85,7 @@ namespace Vitals
         /// <summary>270° gauge. frac 0..1 (NaN = no value). colorAt gives the arc's color along its length.</summary>
         public static void Gauge(Graphics g, RectangleF box, float frac, Func<float, Color> colorAt, string number, string unit, string label, string sub)
         {
-            float size = Math.Min(box.Width, box.Height * 1.08f);
+            float size = GaugeSize(g, box, label, sub);
             float thick = Math.Max(Theme.F(6), size * 0.075f);
             var arc = new RectangleF(box.X + (box.Width - size) / 2 + thick / 2 + Theme.F(4), box.Y + thick / 2 + Theme.F(4), size - thick - Theme.F(8), size - thick - Theme.F(8));
             float cx = arc.X + arc.Width / 2, cy = arc.Y + arc.Height / 2;
@@ -148,6 +148,27 @@ namespace Vitals
             TextFit(g, label, lf, Theme.Text, cx, ly, arc.Width * 0.8f, 1);
             if (!string.IsNullOrEmpty(sub))
                 TextFit(g, sub, Theme.Font(Math.Max(9.5f, Math.Min(12, size / Theme.K * 0.06f))), Theme.Text3, cx, ly + Measure(g, "Ag", lf).Height + Theme.F(1), arc.Width, 1);
+        }
+
+        /// <summary>Where the gauge's last line of text ends for a dial of this size.</summary>
+        public static float GaugeBottom(Graphics g, RectangleF box, float size, string sub)
+        {
+            float thick = Math.Max(Theme.F(6), size * 0.075f);
+            float arcH = size - thick - Theme.F(8);
+            float cy = box.Y + thick / 2 + Theme.F(4) + arcH / 2;
+            var lf = Theme.Bold(Math.Max(10.5f, Math.Min(14, size / Theme.K * 0.075f)));
+            float bottom = cy + arcH * 0.36f + Measure(g, "Ag", lf).Height;
+            if (!string.IsNullOrEmpty(sub)) bottom += Theme.F(1) + Measure(g, "Ag", Theme.Font(Math.Max(9.5f, Math.Min(12, size / Theme.K * 0.06f)))).Height;
+            return bottom;
+        }
+
+        /// <summary>The dial's size: as big as the box allows, then smaller until its name and min / max line fit above the
+        /// box's bottom, whatever the box's proportions.</summary>
+        public static float GaugeSize(Graphics g, RectangleF box, string label, string sub)
+        {
+            float size = Math.Min(box.Width, box.Height * 1.08f);
+            for (int i = 0; i < 30 && size > Theme.F(40) && GaugeBottom(g, box, size, sub) > box.Bottom; i++) size *= 0.96f;
+            return size;
         }
 
         // ---- history chart ----
