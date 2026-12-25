@@ -18,7 +18,7 @@ namespace Vitals
         public event EventHandler ShareChanged;     // sharing turned on or off, or a new port
         public event EventHandler LayoutReset;
 
-        readonly Label lhmStatus, updStatus, shareStatus, lhmUpdStatus;
+        readonly Label lhmStatus, updStatus, shareStatus, lhmUpdStatus, actStatus;
         readonly DarkButton lhmUpdate;
         readonly Field url, user, pass;
         int y;
@@ -158,7 +158,7 @@ namespace Vitals
             {
                 Section("Sharing");
                 var share = new Toggle { Checked = cfg.shareEnabled };
-                Line("Share this PC", share, "Read-only, for other Vitals windows (--host " + Environment.MachineName + ") and browsers on your network.");
+                Line("Share this PC", share, "For other Vitals windows (--host " + Environment.MachineName + ") and browsers on your network.");
                 var port = new Field(Server.DefaultPort.ToString(), false) { Width = Theme.S(100) };
                 port.Text = cfg.sharePort.ToString();
                 Line("Port", port, null);
@@ -173,6 +173,31 @@ namespace Vitals
                     if (ShareChanged != null) ShareChanged(this, EventArgs.Empty);
                     RefreshStatus();
                 };
+
+                var acts = new Toggle { Checked = cfg.shareActions };
+                Line("Allow actions", acts, "Volume, media, power and end task, from the web page and other Vitals windows.");
+                var key = new Field("Optional", true) { Width = Theme.S(200) };
+                Line("Password", key, null);
+                var clear = new DarkButton("Clear");
+                Beside(key, clear);
+                clear.Click += delegate { cfg.shareKey = ""; key.Text = ""; Save(); if (ShareChanged != null) ShareChanged(this, EventArgs.Empty); RefreshStatus(); };
+                actStatus = Status(key);
+                acts.Changed += delegate { cfg.shareActions = acts.Checked; Save(); if (ShareChanged != null) ShareChanged(this, EventArgs.Empty); RefreshStatus(); };
+                key.Box.Leave += delegate
+                {
+                    if (key.Text.Length == 0) return;
+                    cfg.shareKey = Config.HashKey(key.Text); key.Text = "";
+                    Save();
+                    if (ShareChanged != null) ShareChanged(this, EventArgs.Empty);
+                    RefreshStatus();
+                };
+            }
+            else
+            {
+                Section("Actions");
+                var key = new Field(cfg.remoteKey.Length > 0 ? "Saved" : "Password", true) { Width = Theme.S(200) };
+                Line("Password of " + hub.MachineName, key, "Set where that PC shares (Allow actions).");
+                key.Box.Leave += delegate { if (key.Text.Length == 0) return; cfg.remoteKey = Config.Protect(key.Text); key.Text = ""; Save(); };
             }
 
             // ---- updates ----
@@ -240,6 +265,13 @@ namespace Vitals
                 }
                 if (shareStatus.Text != st) shareStatus.Text = st;
                 shareStatus.ForeColor = sc;
+            }
+            if (actStatus != null)
+            {
+                var cfg = hub.Cfg;
+                string at = (cfg.shareActions ? "Actions on" : "Actions off") + (string.IsNullOrEmpty(cfg.shareKey) ? "" : " · password set");
+                if (actStatus.Text != at) actStatus.Text = at;
+                actStatus.ForeColor = cfg.shareActions ? Theme.Good : Theme.Text3;
             }
             if (lhmStatus == null) return;
             string t; Color c;

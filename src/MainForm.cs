@@ -115,7 +115,9 @@ namespace Vitals
             if (hub.IsRemote) return;
             var cfg = hub.Cfg;
             if (!cfg.shareEnabled) { if (hub.Share != null) hub.Share.Stop(); return; }
-            if (hub.Share == null) hub.Share = new Server { Picture = WebPicture };
+            if (hub.Share == null) hub.Share = new Server { Picture = WebPicture, Act = hub.RunHere };
+            hub.Share.KeyHash = cfg.shareKey ?? "";
+            hub.Share.ActionsOn = hub.ActionsAllowed;
             if (!hub.Share.Running || hub.Share.Port != cfg.sharePort) hub.Share.Start(cfg.sharePort);
             settings.Invalidate();
         }

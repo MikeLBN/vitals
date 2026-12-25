@@ -7,7 +7,8 @@ namespace Vitals
     public enum SensorType
     {
         Load, Temperature, Clock, Power, Voltage, Current, Fan, Flow, Control, Level, Factor,
-        Data, SmallData, Throughput, Bytes, TimeSpan, Energy, Frequency, Noise, Humidity, Conductivity, Timing, Count, Other
+        Data, SmallData, Throughput, Bytes, TimeSpan, Energy, Frequency, Noise, Humidity, Conductivity, Timing, Count, Other,
+        Latency, Fps      // Vitals' own: network round trip (ms) and frames per second
     }
 
     public enum HardwareKind { Cpu, Gpu, Memory, Motherboard, SuperIO, Storage, Network, Battery, Psu, Cooler, EmbeddedController, Windows, Other }
@@ -71,6 +72,8 @@ namespace Vitals
                 case SensorType.Noise: return "dBA";
                 case SensorType.Conductivity: return "µS/cm";
                 case SensorType.Timing: return "ns";
+                case SensorType.Latency: return "ms";
+                case SensorType.Fps: return "FPS";
                 default: return "";
             }
         }
@@ -119,6 +122,8 @@ namespace Vitals
                 case SensorType.Energy: number = v.ToString("#,0", US); break;
                 case SensorType.Count: number = v.ToString("#,0", US); break;
                 case SensorType.Factor: number = v.ToString("0.000", US); break;
+                case SensorType.Latency: number = v.ToString(v < 10 ? "0.#" : "0", US); break;
+                case SensorType.Fps: number = v.ToString("0", US); break;
                 default: number = v.ToString(Math.Abs(v) < 100 ? "0.##" : "#,0", US); break;
             }
         }
@@ -161,6 +166,7 @@ namespace Vitals
                 case SensorType.Timing: case SensorType.Count: case SensorType.Other:
                     return false;
             }
+            if (id != null && id.Contains("audio/")) return false;     // volume: a setting, not something to chart
             if (id != null && (id.EndsWith("/total") || id.EndsWith("/free") || id.EndsWith("/commitlimit"))) return false;
             if (name != null)
                 foreach (var n in staticNames) if (string.Equals(name, n, StringComparison.OrdinalIgnoreCase)) return false;

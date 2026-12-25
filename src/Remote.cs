@@ -20,6 +20,7 @@ namespace Vitals
         public string Kind { get; private set; }          // "Vitals" or "Libre Hardware Monitor", once connected
         public string Url { get; private set; }
         public List<Proc> Processes { get; private set; } // null unless the other PC's Vitals shares them
+        public Controls Controls { get; private set; }    // what its controls choose from (its Vitals only)
         public int SensorCount { get; private set; }
         readonly LhmClient lhm = new LhmClient { Discover = false };
         DateTime nextTry = DateTime.MinValue;
@@ -71,9 +72,9 @@ namespace Vitals
                 {
                     string json = LhmClient.Get(url, 3000, User, Password);
                     string machine;
-                    List<Proc> procs;
-                    ParseVitals(json, into, out machine, out procs);
-                    MachineName = machine; Processes = procs; SensorCount = into.Count - before;
+                    List<Proc> procs; Controls ctl;
+                    ParseVitals(json, into, out machine, out procs, out ctl);
+                    MachineName = machine; Processes = procs; Controls = ctl; SensorCount = into.Count - before;
                     Kind = "Vitals"; Url = url; Connected = true; Error = null;
                     return;
                 }
@@ -89,7 +90,7 @@ namespace Vitals
                 {
                     SensorCount = into.Count - before;
                     AddTotals(into, before);
-                    MachineName = lhm.MachineName; Processes = null;
+                    MachineName = lhm.MachineName; Processes = null; Controls = null;
                     Kind = "Libre Hardware Monitor"; Url = url; Connected = true; Error = null;
                     return;
                 }
@@ -142,7 +143,15 @@ namespace Vitals
 
         public static void ParseVitals(string json, List<Reading> into, out string machine, out List<Proc> procs)
         {
+            Controls ctl;
+            ParseVitals(json, into, out machine, out procs, out ctl);
+        }
+
+        public static void ParseVitals(string json, List<Reading> into, out string machine, out List<Proc> procs, out Controls controls)
+        {
             var o = Json.Parse(json) as Dictionary<string, object>;
+            object cv;
+            controls = o != null && o.TryGetValue("controls", out cv) ? Controls.From(cv as Dictionary<string, object>) : null;
             if (o == null || Json.Str(o, "app") != "Vitals") throw new FormatException("Not a Vitals answer");
             machine = Json.Str(o, "machine");
             object a;
@@ -181,7 +190,43 @@ namespace Vitals
         }
 
         /// <param name="picks">optional: which sensor fills each dashboard spot, as a JSON object (for the web page)</param>
-        public static string WriteVitals(string machine, bool lhmConnected, List<Reading> readings, List<Proc> procs, string picks = null)
+        /// <summary>Runs a control on the other PC (its Vitals, with "Allow actions" on). Null, or why it failed.</summary>
+        public string Act(string act, string arg, string password)
+        {
+            string host; int port;
+            SplitHost(Host, out host, out port);
+            if (Kind != "Vitals") return "The other PC isn't sharing through Vitals.";
+            string url = "http://" + (host.Contains(":") ? "[" + host + "]" : host) + ":" + (port > 0 ? port : Server.DefaultPort) + "/action";
+            try
+            {
+                var rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.Method = "POST"; rq.Timeout = 8000; rq.ReadWriteTimeout = 8000; rq.Proxy = null;
+                rq.ContentType = "application/x-www-form-urlencoded";
+                rq.Headers["X-Vitals"] = "1";
+                if (!string.IsNullOrEmpty(password)) rq.Headers["X-Vitals-Password"] = Uri.EscapeDataString(password);
+                byte[] body = Encoding.UTF8.GetBytes("act=" + Uri.EscapeDataString(act) + "&arg=" + Uri.EscapeDataString(arg ?? ""));
+                rq.ContentLength = body.Length;
+                using (var st = rq.GetRequestStream()) st.Write(body, 0, body.Length);
+                using (var rs = (HttpWebResponse)rq.GetResponse())
+                using (var rd = new System.IO.StreamReader(rs.GetResponseStream(), Encoding.UTF8)) return ActResult(rd.ReadToEnd());
+            }
+            catch (WebException we)
+            {
+                var r = we.Response as HttpWebResponse;
+                if (r != null) try { using (r) using (var rd = new System.IO.StreamReader(r.GetResponseStream(), Encoding.UTF8)) return ActResult(rd.ReadToEnd()); } catch { }
+                return Short(we);
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        static string ActResult(string json)
+        {
+            var o = Json.Parse(json) as Dictionary<string, object>;
+            if (o == null) return "The other PC answered with something Vitals can't read.";
+            return Json.Bool(o, "ok", false) ? null : Json.Str(o, "error") ?? "It didn't work.";
+        }
+
+        public static string WriteVitals(string machine, bool lhmConnected, List<Reading> readings, List<Proc> procs, string picks = null, string controls = null)
         {
             var sb = new StringBuilder(64 * 1024);
             var inv = CultureInfo.InvariantCulture;
@@ -201,6 +246,7 @@ namespace Vitals
             }
             sb.Append(']');
             if (picks != null) sb.Append(",\"picks\":").Append(picks);
+            if (controls != null) sb.Append(",\"controls\":").Append(controls);
             if (procs != null)
             {
                 sb.Append(",\"processes\":[");

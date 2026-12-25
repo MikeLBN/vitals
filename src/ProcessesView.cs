@@ -16,7 +16,7 @@ namespace Vitals
         readonly Hub hub;
         /// <summary>This PC, or another PC whose Vitals shares its processes (then read-only).</summary>
         public bool Available { get { return !hub.IsRemote || hub.RemoteProcs != null; } }
-        bool ReadOnly { get { return hub.IsRemote; } }
+        bool ReadOnly { get { return hub.IsRemote && !(hub.Controls != null && hub.Controls.Actions); } }     // another PC that allows actions: End task works
         List<Proc> Source { get { return TestSource ?? (hub.IsRemote ? (hub.RemoteProcs ?? new List<Proc>()) : sampler.List); } }
         public List<Proc> TestSource;   // the tests' made-up processes
         readonly Field search;
@@ -216,6 +216,7 @@ namespace Vitals
                 if (selectedGroup == null && r.Kind == Kind.Proc && r.P.Pid == selectedPid && r.P.CreateTime == selectedCreate) { selected = r; break; }
             }
             endBtn.Enabled = treeBtn.Enabled = selected != null && selected.Kind != Kind.Section && !ReadOnly;
+            if (hub.IsRemote) treeBtn.Enabled = false;
             float max = Math.Max(0, rows.Count * RowH - (Height - HeadH - Theme.F(60)));
             if (scroll > max) scroll = max;
         }
@@ -337,6 +338,7 @@ namespace Vitals
             if (r.Kind == Kind.Group) { selectedGroup = r.Key; selectedPid = -1; }
             else { selectedGroup = null; selectedPid = r.P.Pid; selectedCreate = r.P.CreateTime; }
             endBtn.Enabled = treeBtn.Enabled = !ReadOnly;
+            if (hub.IsRemote) treeBtn.Enabled = false;
             Invalidate();
         }
 
@@ -359,8 +361,15 @@ namespace Vitals
         void EndTask(Row r)
         {
             if (r == null || r.Kind == Kind.Section) return;
-            if (r.Kind == Kind.Group &&
-                MessageBox.Show(FindForm(), "End " + What(r) + "?\r\n\r\nUnsaved work in them will be lost.", "End task", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if ((r.Kind == Kind.Group || hub.IsRemote) &&
+                MessageBox.Show(FindForm(), "End " + What(r) + (hub.IsRemote ? " on " + hub.MachineName : "") + "?\r\n\r\nUnsaved work in " + (r.Kind == Kind.Group ? "them" : "it") + " will be lost.", "End task", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if (hub.IsRemote)
+            {
+                var pids = new List<string>();
+                foreach (var p in r.Procs) pids.Add(p.Pid.ToString(Units.US));
+                hub.Act("end", string.Join(",", pids.ToArray()), err => Say(err == null ? "Ended " + What(r) + "." : "Couldn't end " + r.Title + ": " + err));
+                return;
+            }
             int failed = 0; string why = null;
             foreach (var p in r.Procs) { string err = ProcSampler.Kill(p); if (err != null) { failed++; why = err; } }
             if (r.Kind == Kind.Proc) Say(failed == 0 ? "Ended " + What(r) + "." : "Couldn't end " + r.Title + ": " + why);
@@ -389,6 +398,15 @@ namespace Vitals
         void ShowMenu(Row r, Point at)
         {
             var m = Menus.New();
+            if (hub.IsRemote)
+            {
+                Menus.Item(m, r.Kind == Kind.Group ? "End all " + r.Procs.Count : "End task", () => EndTask(r));
+                Menus.Item(m, "Copy name", () => { try { Clipboard.SetText(r.Title); } catch { } });
+                menuOpen = true;
+                m.Closed += delegate { menuOpen = false; };
+                m.Show(this, at);
+                return;
+            }
             bool group = r.Kind == Kind.Group;
             if (group)
             {

@@ -200,3 +200,31 @@ namespace Vitals
         }
     }
 }
+
+namespace Vitals
+{
+    /// <summary>A small dark dialog that asks for a password.</summary>
+    static class Prompt
+    {
+        public static string Password(IWin32Window owner, string title, string text)
+        {
+            using (var f = new Form
+            {
+                Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
+                StartPosition = FormStartPosition.CenterParent, BackColor = Theme.Bg, ForeColor = Theme.Text, ClientSize = new Size(Theme.S(360), Theme.S(150))
+            })
+            {
+                var l = new Label { Text = text, Font = Theme.Font(12.5f), ForeColor = Theme.Text2, AutoSize = false, Location = new Point(Theme.S(18), Theme.S(16)), Size = new Size(Theme.S(324), Theme.S(36)), BackColor = Theme.Bg };
+                var box = new Field("Password", true) { Location = new Point(Theme.S(18), Theme.S(54)), Width = Theme.S(324) };
+                var ok = new DarkButton("OK") { Location = new Point(Theme.S(18), Theme.S(102)) };
+                var cancel = new DarkButton("Cancel") { Location = new Point(Theme.S(18) + ok.Width + Theme.S(8), Theme.S(102)) };
+                f.Controls.AddRange(new Control[] { l, box, ok, cancel });
+                ok.Click += delegate { f.DialogResult = DialogResult.OK; };
+                cancel.Click += delegate { f.DialogResult = DialogResult.Cancel; };
+                box.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; } else if (e.KeyCode == Keys.Escape) f.DialogResult = DialogResult.Cancel; };
+                f.Shown += delegate { box.Box.Focus(); try { Native.DarkTitleBar(f.Handle, 0x14100E); } catch { } };
+                return f.ShowDialog(owner) == DialogResult.OK && box.Text.Length > 0 ? box.Text : null;
+            }
+        }
+    }
+}

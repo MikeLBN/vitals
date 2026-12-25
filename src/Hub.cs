@@ -13,7 +13,7 @@ namespace Vitals
         CpuLoad, CpuTemp, CpuPower, CpuClock, GpuLoad, GpuTemp, GpuPower, GpuMemLoad, GpuClock,
         MemLoad, MemUsed, MemTotal, NetDown, NetUp, DiskRead, DiskWrite, DiskActive, Uptime, Processes, Threads, Battery,
         CpuCoresAvgClock, BusClock, GpuMemClock, Handles, PowerPlan, BatteryTime, PowerState, Commit, CommitLimit, Cached, Kernel,
-        BatteryWear, BatteryRate, BatteryVoltage, BatteryDesigned, BatteryFull
+        BatteryWear, BatteryRate, BatteryVoltage, BatteryDesigned, BatteryFull, PingRouter, PingInternet
     }
 
     sealed class Hub : IDisposable
@@ -26,6 +26,10 @@ namespace Vitals
         public List<Proc> RemoteProcs { get; private set; }
         public Server Share;                           // optional sharing of this PC's data (local windows only)
         ProcSampler shareProcs;
+        Extras extras;                                 // sound, power plans, latency, FPS (local windows)
+        /// <summary>What the dashboard's controls choose from: this PC's, or what the other PC shares.</summary>
+        public Controls Controls { get; private set; }
+        public volatile bool WantPing, WantFps;        // a tile shows them (set by the dashboard)
 
         /// <summary>Whether the main data source answers: Libre Hardware Monitor here, or the other PC.</summary>
         public bool SourceConnected { get { return IsRemote ? Remote.Connected : Cfg.lhmEnabled && Lhm.Connected; } }
@@ -133,34 +137,67 @@ namespace Vitals
             worker.Start();
         }
 
+        /// <summary>Other devices may use the controls ("Allow actions"; the password, if one is set, is checked by the server).</summary>
+        public bool ActionsAllowed { get { return Cfg.shareActions; } }
+
+        /// <summary>Runs a control (volume, output, media, plan, power, end): here, or on the other PC with its password.
+        /// done gets null or why it failed, on the UI thread.</summary>
+        public void Act(string act, string arg, Action<string> done)
+        {
+            var c = ui;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string err;
+                try { err = IsRemote ? Remote.Act(act, arg, Config.Unprotect(Cfg.remoteKey)) : RunHere(act, arg); }
+                catch (Exception ex) { err = ex.Message; }
+                wake.Set();
+                if (done != null && c != null && c.IsHandleCreated) try { c.BeginInvoke(new Action(() => done(err))); } catch { }
+            });
+        }
+
+        /// <summary>Runs a control on this PC (for the sharing): null, or why it failed.</summary>
+        public string RunHere(string act, string arg)
+        {
+            string err = Actions.Run(act, arg);
+            if (extras != null) extras.Soon();
+            wake.Set();
+            return err;
+        }
+
         public void PollNow() { Lhm.RetryNow(); if (Remote != null) Remote.RetryNow(); wake.Set(); }
 
         void Loop()
         {
-            if (!IsRemote) try { win = new WinCollector(); } catch { }
+            if (!IsRemote) { try { win = new WinCollector(); } catch { } extras = new Extras(); }
             while (!stopping)
             {
                 var sw = Stopwatch.StartNew();
                 var list = new List<Reading>(256);
                 List<Proc> procs = null;
+                Controls ctl = null;
                 if (IsRemote)
                 {
                     try { Remote.Collect(list); } catch { }
                     procs = Remote.Processes;
+                    ctl = Remote.Controls;
                 }
                 else
                 {
                     if (Cfg.lhmEnabled) { try { Lhm.Collect(list); } catch { } }
                     if (win != null) { try { win.Collect(list); } catch { } }
                     var share = Share;
-                    if (share != null && share.Wanted)     // someone is reading: build what they get (only then)
+                    bool shared = share != null && share.Wanted;
+                    try { extras.Collect(list, WantPing || shared, WantFps || shared); } catch (Exception ex) { App.LogQuiet(ex); }
+                    string cj = extras.ControlsJson(ActionsAllowed);
+                    ctl = Controls.Parse(cj);
+                    if (shared)     // someone is reading: build what they get (only then)
                     {
                         try
                         {
                             if (shareProcs == null) { shareProcs = new ProcSampler(); shareProcs.Sample(); }
                             shareProcs.Sample();
                             shareProcs.MarkApps();
-                            share.Json = RemoteClient.WriteVitals(Environment.MachineName, Lhm.Connected, list, new List<Proc>(shareProcs.List), sharePicks);
+                            share.Json = RemoteClient.WriteVitals(Environment.MachineName, Lhm.Connected, list, new List<Proc>(shareProcs.List), sharePicks, cj);
                         }
                         catch { }
                     }
@@ -170,12 +207,13 @@ namespace Vitals
                 var c = ui;
                 if (c != null && c.IsHandleCreated && !stopping)
                 {
-                    try { c.BeginInvoke(new Action(() => { RemoteProcs = procs; Apply(list, t); })); } catch { }
+                    try { c.BeginInvoke(new Action(() => { RemoteProcs = procs; if (ctl != null) Controls = ctl; Apply(list, t); })); } catch { }
                 }
                 int wait = Math.Max(50, Cfg.intervalMs - (int)sw.ElapsedMilliseconds);
                 wake.WaitOne(wait);
             }
             if (win != null) win.Dispose();
+            if (extras != null) extras.Dispose();
             if (shareProcs != null) shareProcs.Dispose();
         }
 
@@ -273,6 +311,8 @@ namespace Vitals
             Cand(Role.BatteryDesigned, L(HardwareKind.Battery, SensorType.Energy, "Designed Capacity"));
             Cand(Role.BatteryFull, L(HardwareKind.Battery, SensorType.Energy, "Fully-Charged Capacity", "Full Charged Capacity"));
             Cand(Role.DiskActive, W("disk/active"));
+            Cand(Role.PingRouter, W("net/ping/router"));
+            Cand(Role.PingInternet, W("net/ping/internet"));
             Cand(Role.Uptime, W("sys/uptime"));
             Cand(Role.Processes, W("sys/processes"));
             Cand(Role.Threads, W("sys/threads"));

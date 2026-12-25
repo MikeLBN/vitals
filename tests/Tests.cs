@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace Vitals
 {
-    static class TestMain
+    static partial class TestMain
     {
         static int failed, passed;
         static string Dir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
@@ -62,6 +62,7 @@ namespace Vitals
             Section("Minimize to tray, Dash mode"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
+            Section("Actions from other devices, sound, power plans, FPS"); ActionTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;

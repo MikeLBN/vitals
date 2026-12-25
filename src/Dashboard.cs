@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace Vitals
 {
-    sealed class Dashboard : Canvas
+    sealed partial class Dashboard : Canvas
     {
         readonly Hub hub;
         public int RangeSeconds = 300;
@@ -34,6 +34,8 @@ namespace Vitals
             public virtual Sensor Main(Hub h) { return null; }
             /// <summary>The readings this tile draws as chart lines with their values.</summary>
             public virtual List<Series> Lines(Hub h) { return null; }
+            /// <summary>Whether hovering opens it bigger (not for tiles with controls).</summary>
+            public virtual bool Opens { get { return true; } }
         }
 
         // ---- what the dashboard already shows, so a reading appears once ----
@@ -44,6 +46,8 @@ namespace Vitals
         void Census()
         {
             mainOf.Clear(); lineIds.Clear(); keys.Clear();
+            hub.WantPing = hub.Cfg.IndexOf("chart:ping") >= 0;      // latency and FPS are measured only while a tile shows them
+            hub.WantFps = hub.Cfg.IndexOf("ctl:fps") >= 0;
             foreach (var t in tiles)
             {
                 if (!t.Available(hub)) continue;
@@ -180,6 +184,7 @@ namespace Vitals
             else if (key.StartsWith("chart:")) t = ChartTile.Make(key.Substring(6));
             else if (key.StartsWith("card:")) t = CardTile.Make(key.Substring(5));
             else if (key.StartsWith("sensor:")) t = new SensorTile(key.Substring(7));
+            else if (key.StartsWith("ctl:")) t = ControlTile.Make(key.Substring(4));
             if (t == null) return null;
             t.Key = key;
             char sz = Config.SizeOf(entry);
@@ -191,8 +196,9 @@ namespace Vitals
         static readonly string[][] Catalog =
         {
             new[] { "Gauges", "gauge:CpuLoad", "gauge:CpuTemp", "gauge:CpuClock", "gauge:CpuPower", "gauge:GpuLoad", "gauge:GpuTemp", "gauge:GpuPower", "gauge:GpuMemLoad", "gauge:MemLoad", "gauge:DiskActive", "gauge:Battery" },
-            new[] { "Charts", "chart:cpu", "chart:gpu", "chart:net", "chart:disk", "chart:mem", "chart:power", "chart:clocks" },
-            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system" }
+            new[] { "Charts", "chart:cpu", "chart:gpu", "chart:net", "chart:disk", "chart:mem", "chart:power", "chart:clocks", "chart:ping" },
+            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system" },
+            new[] { "Controls", "ctl:sound", "ctl:pc", "ctl:fps" }
         };
 
         // ---- layout ----
@@ -699,6 +705,13 @@ namespace Vitals
         {
             e = V(e);
             mouse = e.Location;
+            if (e.Button == MouseButtons.Left && ControlMove(e.Location)) { base.OnMouseMove(e); return; }
+            {
+                var ct = TileAt(e.Location) as ControlTile;
+                var want = ct != null && HitAt(ct, e.Location) != null ? Cursors.Hand : Cursors.Default;
+                if (Cursor != want) Cursor = want;
+                if (ct != null) Invalidate(Rectangle.Round(new RectangleF(ct.D.X * K, (ct.D.Y - scroll) * K, ct.D.Width * K + 2, ct.D.Height * K + 2)));
+            }
             if (downHeader != null && e.Button == MouseButtons.Left)
             {
                 if (dragGroup == null && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
@@ -729,7 +742,7 @@ namespace Vitals
                 hover = t;
                 hoverTimer.Stop();
                 if (open != null && t != open) Close();
-                if (t != null && t != open && t.Size != 'x') hoverTimer.Start();     // a big wide tile already shows it all
+                if (t != null && t != open && t.Size != 'x' && t.Opens) hoverTimer.Start();     // a big wide tile already shows it all
                 Invalidate();
             }
             Cursor = t != null || hh != null ? Cursors.Hand : Cursors.Default;
@@ -838,6 +851,7 @@ namespace Vitals
             if (e.Button == MouseButtons.Left)
             {
                 downTile = TileAt(e.Location); downAt = e.Location; dragging = false;
+                if (downTile != null && ControlDown(downTile, e.Location)) { downTile = null; downHeader = null; base.OnMouseDown(e); return; }
                 var hs = HeaderAt(e.Location);
                 downHeader = downTile == null ? hs : null;     // a click opens or closes it; a drag moves the group
             }
@@ -848,6 +862,7 @@ namespace Vitals
         {
             var real = e.Location;
             e = V(e);
+            if (e.Button == MouseButtons.Left && ControlUp(e.Location)) { downTile = null; base.OnMouseUp(e); return; }
             if (e.Button == MouseButtons.Left && (dragGroup != null || downHeader != null))
             {
                 if (dragGroup != null) EndGroupDrag(true);
@@ -891,6 +906,8 @@ namespace Vitals
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
+            var wt = TileAt(V(e).Location);
+            if (wt != null && ControlWheel(wt, e.Delta)) { base.OnMouseWheel(e); return; }
             float max = Math.Max(0, contentHeight - VH);
             float ns = Math.Max(0, Math.Min(max, scroll - e.Delta * Theme.F(0.6f) / K));
             if (ns != scroll) { scroll = ns; Close(); open = null; openT = 0; Invalidate(); }
@@ -921,6 +938,7 @@ namespace Vitals
             {
                 var title = Menus.Item(m, t.Title, null); title.Enabled = false;
                 m.Items.Add(new ToolStripSeparator());
+                ControlMenu(t, m);
                 string[] names = { "Small", "Wide", "Big", "Big wide (shows everything)" }; char[] codes = { 's', 'w', 'b', 'x' };
                 for (int i = 0; i < codes.Length; i++)
                 {
@@ -1487,6 +1505,7 @@ namespace Vitals
         {
             readonly Func<Hub, List<Series>> series;
             ChartTile(string title, Func<Hub, List<Series>> f) { Title = title; series = f; }
+            Func<Hub, bool> always;     // shown before its readings come (latency starts only when its tile is on)
 
             static void Add(List<Series> l, Sensor s, Color c, int axis, string label) { if (s != null) l.Add(new Series(s, c, axis, label)); }
 
@@ -1506,6 +1525,7 @@ namespace Vitals
                     case "disk": return new ChartTile("Disks", h => { var l = new List<Series>(); Add(l, h.Pick(Role.DiskRead), Theme.DiskRead, 0, "Read"); Add(l, h.Pick(Role.DiskWrite), Theme.DiskWrite, 0, "Write"); return l; });
                     case "mem": return new ChartTile("Memory", h => { var l = new List<Series>(); Add(l, h.Pick(Role.MemLoad), Theme.Mem, 0, "Memory"); Add(l, h.Pick(Role.GpuMemLoad), Theme.Gpu, 0, "GPU memory"); return l; });
                     case "power": return new ChartTile("Power", h => { var l = new List<Series>(); Add(l, h.Pick(Role.CpuPower), Theme.Power, 0, "CPU"); Add(l, h.Pick(Role.GpuPower), Theme.GpuTemp, 0, "GPU"); Add(l, h.Pick(Role.BatteryRate), Theme.Good, 0, "Battery"); return l; });
+                    case "ping": return new ChartTile("Latency", h => { var l = new List<Series>(); Add(l, h.Pick(Role.PingRouter), Theme.NetDown, 0, "Router"); Add(l, h.Pick(Role.PingInternet), Theme.NetUp, 0, "Internet"); return l; }) { always = h => !h.IsRemote };
                     case "clocks": return new ChartTile("Clock speeds", h =>
                     {
                         var l = new List<Series>(); Add(l, h.Pick(Role.CpuClock) ?? h.Pick(Role.CpuCoresAvgClock), Theme.Cpu, 0, "CPU");
@@ -1515,7 +1535,7 @@ namespace Vitals
                 return null;
             }
 
-            public override bool Available(Hub h) { var l = series(h); return l.Count > 0; }
+            public override bool Available(Hub h) { var l = series(h); return l.Count > 0 || (always != null && always(h)); }
             public override Sensor Target(Hub h) { var l = series(h); return l.Count > 0 ? l[0].S : null; }
             public override List<Series> Lines(Hub h) { return series(h); }
 
@@ -1523,7 +1543,7 @@ namespace Vitals
             {
                 var hub = d.hub;
                 var list = series(hub);
-                if (list.Count == 0) return;
+                if (list.Count == 0) { TileTitle(g, r, Title, null); return; }
                 foreach (var se in list) se.Fill = hub.Cfg.chartFill;
                 bool small = r.Width < Theme.F(230);
                 if (small)

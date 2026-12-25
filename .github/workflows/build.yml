@@ -90,7 +90,7 @@ jobs:
         run: |
           # portable settings next to the exe: turn sharing on
           # Scale to window (Width, 5 columns) is on, so the phone pictures show that a phone gets its own columns anyway
-          Set-Content Vitals.settings.json '{"shareEnabled":true,"sharePort":8086,"autoUpdateCheck":false,"scaleMode":1,"scaleCols":5}' -Encoding UTF8
+          Set-Content Vitals.settings.json '{"shareEnabled":true,"sharePort":8086,"autoUpdateCheck":false,"scaleMode":1,"scaleCols":5,"shareActions":true}' -Encoding UTF8
           $p = Start-Process .\Vitals.exe -PassThru
           Start-Sleep 12
           $p.Refresh(); $cpu0 = $p.TotalProcessorTime
@@ -124,7 +124,8 @@ jobs:
               @('web-phone.png', '390,844', '3', ''),
               @('web-phone-sideways.png', '844,390', '3', ''),
               @('web-phone-sensors.png', '390,844', '3', '#sensors'),
-              @('web-phone-processes.png', '390,844', '3', '#processes'))
+              @('web-phone-processes.png', '390,844', '3', '#processes'),
+              @('web-phone-controls.png', '390,844', '3', '#controls'))
             # a browser window can't be narrower than about 500 pixels, so the page goes in a frame of the phone's size
             Add-Type -AssemblyName System.Drawing
             foreach ($s in $shots) {
@@ -133,10 +134,11 @@ jobs:
               $wh = $s[1].Split(','); $w = [int]$wh[0]; $h = [int]$wh[1]; $k = [int]$s[2]
               $frame = Join-Path $env:RUNNER_TEMP ("frame-" + $s[0] + ".html")
               Set-Content $frame "<!doctype html><body style='margin:0;background:#000'><iframe src='http://127.0.0.1:8086/$($s[3])' style='border:0;display:block;width:$($w)px;height:$($h)px'></iframe>" -Encoding UTF8
+              $target = if ($w -ge 600) { "http://127.0.0.1:8086/$($s[3])" } else { ([Uri]$frame).AbsoluteUri }
               $raw = "$out.raw.png"
               for ($try = 0; $try -lt 3; $try++) {
                 if (Test-Path $raw) { Remove-Item $raw }
-                Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$([Math]::Max($w, 600)),$($h + 40)", "--force-device-scale-factor=$k", '--virtual-time-budget=10000', "--screenshot=$raw", ([Uri]$frame).AbsoluteUri -Wait
+                Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--user-data-dir=$prof", "--window-size=$([Math]::Max($w, 600)),$(if ($w -ge 600) { $h } else { $h + 40 })", "--force-device-scale-factor=$k", '--virtual-time-budget=10000', "--screenshot=$raw", $target -Wait
                 for ($i = 0; $i -lt 20 -and -not (Test-Path $raw); $i++) { Start-Sleep 1 }
                 if ((Test-Path $raw) -and (Get-Item $raw).Length -gt 60000) { break }     # an empty page (the data hadn't come yet): again
               }

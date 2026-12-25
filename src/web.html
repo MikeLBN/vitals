@@ -35,12 +35,31 @@ th.num,td.num{text-align:right}
 tr.hw td{color:var(--text2);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;padding-top:14px}
 td.dim,span.dim{color:var(--text3)}
 .err{margin:16px 18px;background:var(--panel);border-radius:12px;padding:14px 16px;color:var(--warn);display:none;line-height:1.4}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card h3{margin:0 0 12px;font-size:14px;font-weight:600}
+.row{display:flex;align-items:center;gap:10px;margin:10px 0}
+.row .lbl{color:var(--text3);font-size:12.5px;min-width:74px}
+select{flex:1;min-width:0;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 8px;font:inherit;font-size:13px}
+input[type=range]{flex:1;accent-color:var(--accent);min-width:0}
+.btn{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px}
+.btn:hover{border-color:var(--text3)}.btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.end{padding:2px 8px;min-height:24px;font-size:12px;color:var(--text2)}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+@media (max-width:420px){.grid4{grid-template-columns:repeat(2,1fr)}}
+.val{min-width:46px;text-align:right;font-weight:600}
+#toast{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:9px 14px;border-radius:10px;font-size:13px;display:none;z-index:5;max-width:90vw}
+#keyBox{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:6}
+#keyBox form{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;width:min(340px,90vw)}
+#keyBox p{margin:0 0 10px;color:var(--text2);font-size:13px}
+#keyBox input{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:9px 10px;font:inherit;outline:none;margin-bottom:12px}
 video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0;right:0}
 @media (max-width:640px){
   header{height:48px;gap:2px}
   .logo b{display:none}.logo{margin-right:4px;padding:4px}
   .tab{padding:5px 9px;font-size:13px}
   .pill{padding:5px 8px}#status{display:none}
+  .row .lbl{min-width:0}
   .page{padding-top:10px;padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
   input[type=search]{width:100%}
   table{font-size:12.5px}
@@ -52,6 +71,7 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0
   #procPage td .ttl{max-width:58vw;display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
 @media (max-width:640px) and (orientation:landscape),(max-height:500px){header{height:44px}}
+@media (max-width:420px){.tab{padding:5px 7px;font-size:12.5px}.pill{display:none}}
 </style>
 </head>
 <body>
@@ -60,6 +80,7 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0
   <div class="tab on" data-p="dash">Dashboard</div>
   <div class="tab" data-p="sens">Sensors</div>
   <div class="tab" data-p="proc" id="procTab" style="display:none">Processes</div>
+  <div class="tab" data-p="ctl" id="ctlTab" style="display:none">Controls</div>
   <div class="grow"></div>
   <div class="pill"><span class="dot" id="dot"></span><span id="status">Connecting…</span></div>
 </header>
@@ -73,6 +94,21 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0
   <div class="bar"><input type="search" id="procFilter" placeholder="Search processes"></div>
   <table><thead><tr id="procHead"></tr></thead><tbody id="procBody"></tbody></table>
 </div>
+<div class="page" id="ctlPage" style="display:none">
+  <div class="cards">
+    <div class="card" id="soundCard"><h3>Sound</h3>
+      <div class="row"><span class="lbl">Output</span><select id="output"></select></div>
+      <div class="row"><button class="btn" id="mute" title="Mute">&#128266;</button><input type="range" id="volume" min="0" max="100" step="1"><span class="val" id="volVal">–</span></div>
+      <div class="grid3"><button class="btn" data-media="prev" title="Previous">&#9198;</button><button class="btn" data-media="play" title="Play or pause">&#9199;</button><button class="btn" data-media="next" title="Next">&#9197;</button></div>
+    </div>
+    <div class="card"><h3 id="pcName">PC</h3>
+      <div class="row"><span class="lbl">Power plan</span><select id="plan"></select></div>
+      <div class="grid4"><button class="btn" data-power="lock">Lock</button><button class="btn" data-power="sleep">Sleep</button><button class="btn" data-power="restart">Restart</button><button class="btn" data-power="shutdown">Shut down</button></div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="keyBox"><form id="keyForm"><p id="keyText">Password for actions</p><input type="password" id="keyInput" autocomplete="current-password"><button class="btn on" type="submit">OK</button> <button class="btn" type="button" id="keyCancel">Cancel</button></form></div>
 <video id="awake" muted playsinline loop><source src="data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAH9EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggHn7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECfQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYhonmtgzk/FMZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgibCBELqBEJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYhonmtgzk/FMWfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDIuMDAwMDAwMDAwAB9DtnXD54EAo6OBAACAEAIAnQEqEAAQAABHCIWFiJmEiAICAAwNYAD+/6tQgKOZgQPoALEBAAEQEAAYADA/9AwAAAD+/6tQgBxTu2uRu4+zgQC3iveBAfGCAZ/wgQM=" type="video/webm"><source src="data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMxbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlt0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHTbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABfm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAT5zdGJsAAAAvnN0c2QAAAAAAAAAAQAAAK5hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANGF2Y0MBZAAK/+EAF2dkAAqs2V7ARAAAAwAEAAADAAg8SJZYAQAGaOvjyyLA/fj4AAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAAtEAAALRAAAABhzdHRzAAAAAAAAAAEAAAACAABAAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAACAAAAAQAAABxzdHN6AAAAAAAAAAAAAAACAAACxQAAAAwAAAAUc3RjbwAAAAAAAAABAAADYQAAAGJ1ZHRhAAAAWm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALWlsc3QAAAAlqXRvbwAAAB1kYXRhAAAAAQAAAABMYXZmNjAuMTYuMTAwAAAACGZyZWUAAALZbWRhdAAAAq0GBf//qdxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjQgcjMxMDggMzFlMTlmOSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjMgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0xIHJlZj0zIGRlYmxvY2s9MTowOjAgYW5hbHlzZT0weDM6MHgxMTMgbWU9aGV4IHN1Ym1lPTcgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MSBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTEgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9LTIgdGhyZWFkcz0xIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MyBiX3B5cmFtaWQ9MiBiX2FkYXB0PTEgYl9iaWFzPTAgZGlyZWN0PTEgd2VpZ2h0Yj0xIG9wZW5fZ29wPTAgd2VpZ2h0cD0yIGtleWludD0yNTAga2V5aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAEGWIhAAW//730z/MsuyaJYEAAAAIQZohbEFf/vA=" type="video/mp4"></video>
 <script>
 "use strict";
@@ -106,6 +142,8 @@ function split(type, v, unit) {
     case "TimeSpan": return [dur(v), ""];
     case "Count": case "Energy": return [Math.round(v).toLocaleString("en-US"), unit || ""];
     case "Factor": return [v.toFixed(3), ""];
+    case "Latency": return [v.toFixed(v < 10 ? 1 : 0), "ms"];
+    case "Fps": return [v.toFixed(0), "FPS"];
     default: return [Math.abs(v) < 100 ? String(Math.round(v * 100) / 100) : Math.round(v).toLocaleString("en-US"), unit || ""];
   }
 }
@@ -119,6 +157,7 @@ var STATIC = /^(life|remaining life|available spare.*|percentage used|degradatio
 function charted(s) {
   if (s.text != null || ["TimeSpan", "Data", "Factor", "Energy", "Timing", "Count", "Other"].indexOf(s.type) >= 0) return false;
   if (/\/(total|free|commitlimit)$/.test(s.id)) return false;
+  if (/audio\//.test(s.id)) return false;
   return !STATIC.test(s.name);
 }
 function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]; }); }
@@ -129,6 +168,10 @@ function render() {
   document.title = "Vitals · " + (d.machine || "");
   $("procTab").style.display = d.processes ? "" : "none";
   if (!d.processes && page == "proc") show("dash");
+  var acts = !!(d.controls && d.controls.actions);
+  $("ctlTab").style.display = acts ? "" : "none";
+  if (!acts && page == "ctl") show("dash");
+  if (acts) controls(d);
   // sensors, grouped by hardware
   var f = $("sensFilter").value.toLowerCase(), out = [], lastHw = null;
   d.sensors.forEach(function (s) {
@@ -144,15 +187,15 @@ function render() {
   // processes
   if (d.processes) {
     var cols = [["name", "Name"], ["pid", "PID", 1], ["cpu", "CPU"], ["mem", "Memory"], ["io", "I/O", 1], ["threads", "Threads", 1]];
-    $("procHead").innerHTML = cols.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] == "name" ? "" : ' class="num' + (c[2] ? ' opt' : '') + '"') + '>' + c[1] + (procSort.key == c[0] ? (procSort.desc ? " ▾" : " ▴") : "") + '</th>'; }).join("");
+    $("procHead").innerHTML = cols.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] == "name" ? "" : ' class="num' + (c[2] ? ' opt' : '') + '"') + '>' + c[1] + (procSort.key == c[0] ? (procSort.desc ? " ▾" : " ▴") : "") + '</th>'; }).join("") + (acts ? '<th class="num"></th>' : '');
     var pf = $("procFilter").value.toLowerCase();
     // one row per program (several instances summed), apps (with a window) first, like Task Manager
     var groups = {}, list = [];
     d.processes.forEach(function (p) {
       if (pf && p.name.toLowerCase().indexOf(pf) < 0 && String(p.pid) != pf && (!p.title || p.title.toLowerCase().indexOf(pf) < 0)) return;
       var k = p.name.toLowerCase(), g = groups[k];
-      if (!g) { g = groups[k] = {name: p.name, pid: p.pid, cpu: 0, mem: 0, io: 0, threads: 0, n: 0, app: false, title: null}; list.push(g); }
-      g.cpu += p.cpu; g.mem += p.mem; g.io += p.io; g.threads += p.threads; g.n++;
+      if (!g) { g = groups[k] = {name: p.name, pid: p.pid, pids: [], cpu: 0, mem: 0, io: 0, threads: 0, n: 0, app: false, title: null}; list.push(g); }
+      g.cpu += p.cpu; g.mem += p.mem; g.io += p.io; g.threads += p.threads; g.n++; g.pids.push(p.pid);
       if (p.app) { g.app = true; if (!g.title) g.title = p.title; }
       if (g.n > 1) g.pid = null;
     });
@@ -161,13 +204,14 @@ function render() {
       var m = bytes(p.mem), io = bytes(p.io);
       return '<tr><td>' + esc(p.name) + (p.n > 1 ? ' <span class="dim">×' + p.n + '</span>' : '') + (p.title ? ' <span class="dim ttl">' + esc(p.title) + '</span>' : '') +
         '</td><td class="num dim opt">' + (p.pid == null ? "" : p.pid) + '</td><td class="num">' + p.cpu.toFixed(1) + ' %</td><td class="num">' + m[0] + " " + m[1] +
-        '</td><td class="num opt">' + (p.io > 0 ? io[0] + " " + io[1] + "/s" : "–") + '</td><td class="num dim opt">' + p.threads + '</td></tr>';
+        '</td><td class="num opt">' + (p.io > 0 ? io[0] + " " + io[1] + "/s" : "–") + '</td><td class="num dim opt">' + p.threads + '</td>' +
+        (acts ? '<td class="num"><button class="btn end" data-pids="' + p.pids.join(",") + '" data-name="' + esc(p.name) + (p.n > 1 ? " (" + p.n + ")" : "") + '">End</button></td>' : '') + '</tr>';
     }
     var apps = list.filter(function (p) { return p.app; }), bg = list.filter(function (p) { return !p.app; });
     var html2 = "";
-    if (apps.length) html2 += '<tr class="hw"><td colspan="6">Apps (' + apps.length + ')</td></tr>' + apps.map(row).join("");
-    html2 += '<tr class="hw"><td colspan="6">Background processes (' + bg.length + ')</td></tr>' + bg.slice(0, 60).map(row).join("");
-    if (bg.length > 60) html2 += '<tr><td colspan="6" class="dim">' + (bg.length - 60) + ' more (search to find them)</td></tr>';
+    if (apps.length) html2 += '<tr class="hw"><td colspan="7">Apps (' + apps.length + ')</td></tr>' + apps.map(row).join("");
+    html2 += '<tr class="hw"><td colspan="7">Background processes (' + bg.length + ')</td></tr>' + bg.slice(0, 60).map(row).join("");
+    if (bg.length > 60) html2 += '<tr><td colspan="7" class="dim">' + (bg.length - 60) + ' more (search to find them)</td></tr>';
     $("procBody").innerHTML = html2;
   }
 
@@ -180,7 +224,12 @@ function picture() {
   var w = Math.round($("dash").getBoundingClientRect().width) || document.documentElement.clientWidth, h = window.innerHeight - document.querySelector("header").offsetHeight;
   var dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
   var img = new Image();
-  img.onload = function () { $("dash").src = img.src; picTimer = setTimeout(picture, 1000); };
+  img.onload = function () {
+    $("dash").src = img.src;
+    // the page changed size meanwhile (turned sideways, a frame that settled late): draw it again for the new size now
+    var now = Math.round($("dash").getBoundingClientRect().width) || document.documentElement.clientWidth;
+    picTimer = setTimeout(picture, Math.abs(now - w) > 2 ? 50 : 1000);
+  };
   img.onerror = function () { picTimer = setTimeout(picture, 3000); };
   img.src = "/dashboard.png?w=" + w + "&h=" + Math.max(200, Math.round(h)) + "&dpr100=" + Math.round(dpr * 100) + "&t=" + Date.now();
 }
@@ -218,11 +267,77 @@ function show(p) {
   $("dashPage").style.display = p == "dash" ? "" : "none";
   $("sensPage").style.display = p == "sens" ? "" : "none";
   $("procPage").style.display = p == "proc" ? "" : "none";
+  $("ctlPage").style.display = p == "ctl" ? "" : "none";
   if (p == "dash") picture(); else clearTimeout(picTimer);
-  var hash = {dash: "", sens: "#sensors", proc: "#processes"}[p];
+  var hash = {dash: "", sens: "#sensors", proc: "#processes", ctl: "#controls"}[p];
   if (location.hash != hash && history.replaceState) history.replaceState(null, "", hash || location.pathname);
   poll();
 }
+
+// ---- controls (only when the PC allows actions; the PC checks the password on every one) ----
+function sensor(id) { for (var i = 0; i < data.sensors.length; i++) if (data.sensors[i].id == id) return data.sensors[i]; return null; }
+function fill(sel, list, cur) {
+  var sig = list.map(function (c) { return c.id + "\t" + c.name; }).join("\n");
+  if (sel.getAttribute("data-sig") != sig) { sel.innerHTML = list.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join(""); sel.setAttribute("data-sig", sig); }
+  if (document.activeElement != sel && cur) sel.value = cur;
+  sel.disabled = list.length < 2;
+}
+var volBusy = 0, volSent = 0, muteBusy = 0;
+function controls(d) {
+  var c = d.controls;
+  fill($("output"), c.outputs || [], c.output);
+  fill($("plan"), c.plans || [], c.plan);
+  $("pcName").textContent = d.machine || "PC";
+  var v = sensor("win:audio/volume"), m = sensor("win:audio/mute");
+  $("soundCard").style.display = v ? "" : "none";
+  if (v && v.value != null && Date.now() > volBusy) { $("volume").value = Math.round(v.value); $("volVal").textContent = Math.round(v.value) + " %"; }
+  if (m && Date.now() > muteBusy) { var mu = m.value >= 0.5; $("mute").classList.toggle("on", mu); $("mute").textContent = mu ? "\uD83D\uDD07" : "\uD83D\uDD0A"; }
+}
+function key() { try { return localStorage.getItem("vitals-key") || ""; } catch (e) { return ""; } }
+function toast(t) { var el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(el.t); el.t = setTimeout(function () { el.style.display = "none"; }, 3500); }
+function askKey(text, then) {
+  $("keyText").textContent = text; $("keyInput").value = ""; $("keyBox").style.display = "flex"; $("keyInput").focus();
+  $("keyForm").onsubmit = function (e) { e.preventDefault(); var k = $("keyInput").value; $("keyBox").style.display = "none"; if (k) { try { localStorage.setItem("vitals-key", k); } catch (x) {} then(); } };
+  $("keyCancel").onclick = function () { $("keyBox").style.display = "none"; };
+}
+function act(a, arg, done, retried) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/action", true);
+  x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+  x.setRequestHeader("X-Vitals", "1");
+  var k = key(); if (k) x.setRequestHeader("X-Vitals-Password", encodeURIComponent(k));
+  x.timeout = 10000;
+  x.onload = function () {
+    var r = {}; try { r = JSON.parse(x.responseText); } catch (e) { r = {ok: false, error: "Unexpected answer."}; }
+    if (r.ok) { if (done) done(); setTimeout(poll, 300); return; }
+    if (!retried && (r.error == "Password needed." || r.error == "Wrong password.")) { askKey(r.error == "Wrong password." ? "Wrong password. Try again:" : "Password for actions", function () { act(a, arg, done, true); }); return; }
+    toast(r.error || "It didn't work.");
+  };
+  x.onerror = x.ontimeout = function () { toast("Can't reach Vitals on " + location.host + "."); };
+  x.send("act=" + encodeURIComponent(a) + "&arg=" + encodeURIComponent(arg == null ? "" : arg));
+}
+$("volume").addEventListener("input", function () {
+  volBusy = Date.now() + 2500; $("volVal").textContent = this.value + " %";
+  if (Date.now() - volSent > 200) { volSent = Date.now(); act("volume", this.value); }
+});
+$("volume").addEventListener("change", function () { volBusy = Date.now() + 2500; act("volume", this.value); });
+$("mute").addEventListener("click", function () { var on = !this.classList.contains("on"); muteBusy = Date.now() + 2500; this.classList.toggle("on", on); this.textContent = on ? "\uD83D\uDD07" : "\uD83D\uDD0A"; act("mute", on ? "1" : "0"); });
+$("output").addEventListener("change", function () { act("output", this.value, function () { toast("Output changed."); }); this.blur(); });
+$("plan").addEventListener("change", function () { act("plan", this.value, function () { toast("Power plan changed."); }); this.blur(); });
+[].forEach.call(document.querySelectorAll("[data-media]"), function (b) { b.addEventListener("click", function () { act("media", b.getAttribute("data-media")); }); });
+[].forEach.call(document.querySelectorAll("[data-power]"), function (b) {
+  b.addEventListener("click", function () {
+    var w = b.getAttribute("data-power"), pc = (data && data.machine) || "this PC";
+    var q = {sleep: "Put " + pc + " to sleep?", restart: "Restart " + pc + "? Unsaved work will be lost.", shutdown: "Shut down " + pc + "? Unsaved work will be lost."}[w];
+    if (q && !confirm(q)) return;
+    act("power", w, function () { toast({lock: "Locked.", sleep: "Going to sleep.", restart: "Restarting.", shutdown: "Shutting down."}[w]); });
+  });
+});
+$("procBody").addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("button[data-pids]") : null; if (!b) return;
+  if (!confirm("End " + b.getAttribute("data-name") + "? Unsaved work in it will be lost.")) return;
+  act("end", b.getAttribute("data-pids"), function () { toast("Ended " + b.getAttribute("data-name") + "."); });
+});
 
 // ---- dash mode: fullscreen, and the screen stays on. The logo turns it on and off; leaving fullscreen ends it ----
 var dash = false, lock = null;
@@ -266,7 +381,7 @@ $("procHead").addEventListener("click", function (e) {
 });
 $("procFilter").addEventListener("input", function () { if (data) render(); });
 $("sensFilter").addEventListener("input", function () { if (data) render(); });
-var start = {"#sensors": "sens", "#processes": "proc"}[location.hash];
+var start = {"#sensors": "sens", "#processes": "proc", "#controls": "ctl"}[location.hash];
 if (start) show(start); else { poll(); picture(); }
 </script>
 </body>

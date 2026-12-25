@@ -23,6 +23,9 @@ namespace Vitals
         public bool chartFill = true;                          // filled area under chart lines
         public bool shareEnabled = false;                      // serve this PC's data to other Vitals windows and browsers
         public int sharePort = 8086;
+        public bool shareActions = false;    // other devices may use the controls (volume, media, power, end task)
+        public string shareKey = "";         // optional password for them, as a salted PBKDF2 hash ("pbkdf2$iterations$salt$hash")
+        public string remoteKey = "";        // a remote window: the other PC's password, DPAPI-encrypted
         public int winX = int.MinValue, winY = int.MinValue, winW = 0, winH = 0;
         public bool winMax = false;
         public string updateToken = "";      // DPAPI-encrypted GitHub token (the repository is private)
@@ -106,6 +109,9 @@ namespace Vitals
                 c.chartFill = Json.Bool(d, "chartFill", true);
                 c.shareEnabled = Json.Bool(d, "shareEnabled", false);
                 c.sharePort = Clamp((int)Json.Num(d, "sharePort", 8086), 1024, 65535);
+                c.shareActions = Json.Bool(d, "shareActions", false);
+                c.shareKey = Json.Str(d, "shareKey") ?? "";
+                c.remoteKey = Json.Str(d, "remoteKey") ?? "";
                 c.winX = (int)Json.Num(d, "winX", int.MinValue);
                 c.winY = (int)Json.Num(d, "winY", int.MinValue);
                 c.winW = (int)Json.Num(d, "winW", 0);
@@ -242,6 +248,7 @@ namespace Vitals
                 d["chartFill"] = chartFill; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
                 d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck; d["lhmExe"] = lhmExe; d["procSteady"] = procSteady; d["scaleMode"] = (double)scaleMode; d["scaleCols"] = (double)scaleCols; d["minimizeToTray"] = minimizeToTray;
+                d["shareActions"] = shareActions; d["shareKey"] = shareKey; d["remoteKey"] = remoteKey;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, Json.Write(d), new UTF8Encoding(false));
@@ -255,6 +262,34 @@ namespace Vitals
             if (string.IsNullOrEmpty(s)) return "";
             try { return "dpapi:" + Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser)); }
             catch { return ""; }
+        }
+
+        /// <summary>A salted, slow hash of the sharing password; only the hash is saved.</summary>
+        public static string HashKey(string password)
+        {
+            var salt = new byte[16];
+            using (var rng = new System.Security.Cryptography.RNGCryptoServiceProvider()) rng.GetBytes(salt);
+            const int n = 120000;
+            using (var kdf = new System.Security.Cryptography.Rfc2898DeriveBytes(password, salt, n, System.Security.Cryptography.HashAlgorithmName.SHA256))
+                return "pbkdf2$" + n + "$" + Convert.ToBase64String(salt) + "$" + Convert.ToBase64String(kdf.GetBytes(32));
+        }
+
+        public static bool CheckKey(string stored, string password)
+        {
+            if (string.IsNullOrEmpty(stored) || password == null) return false;
+            var parts = stored.Split('$');
+            int n;
+            if (parts.Length != 4 || parts[0] != "pbkdf2" || !int.TryParse(parts[1], out n)) return false;
+            try
+            {
+                byte[] salt = Convert.FromBase64String(parts[2]), want = Convert.FromBase64String(parts[3]);
+                byte[] got;
+                using (var kdf = new System.Security.Cryptography.Rfc2898DeriveBytes(password, salt, n, System.Security.Cryptography.HashAlgorithmName.SHA256)) got = kdf.GetBytes(want.Length);
+                int diff = 0;
+                for (int i = 0; i < want.Length; i++) diff |= want[i] ^ got[i];
+                return diff == 0;
+            }
+            catch { return false; }
         }
 
         public static string Unprotect(string s)
