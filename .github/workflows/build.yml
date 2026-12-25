@@ -143,10 +143,17 @@ jobs:
               if (Test-Path $raw) {
                 $img = [Drawing.Image]::FromFile($raw); $bmp = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
                 $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), (New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), [Drawing.GraphicsUnit]::Pixel)
-                $g.Dispose(); $img.Dispose(); $bmp.Save($out, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Remove-Item $raw
+                $g.Dispose(); $img.Dispose(); $bmp.Save($out, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Write-Host "DIAG raw $($s[0]): $((Get-Item $raw).Length)"; Copy-Item $raw "$out.raw.png" -Force
               }
               Write-Host "web page picture $($s[0]): $(if (Test-Path $out) { (Get-Item $out).Length } else { 'missing' })"
             }
+          }
+
+          if (Test-Path $edge) {
+            $d = & $edge --headless=new --disable-gpu --user-data-dir="$env:RUNNER_TEMP\dd" --window-size=844,430 --force-device-scale-factor=3 --virtual-time-budget=10000 --dump-dom http://127.0.0.1:8086/ 2>$null
+            Write-Host "DIAG dom: $(($d | Select-String -Pattern 'dashboard.png[^"]*' -AllMatches).Matches.Value -join ' ')"
+            Start-Process $edge -ArgumentList '--headless=new', '--disable-gpu', "--user-data-dir=$env:RUNNER_TEMP\dd2", '--window-size=844,390', '--force-device-scale-factor=3', '--virtual-time-budget=10000', "--screenshot=$PWD\previews\diag-direct.png", 'http://127.0.0.1:8086/' -Wait
+            Invoke-WebRequest 'http://127.0.0.1:8086/dashboard.png?w=844&h=346&dpr100=300' -OutFile previews\diag-844.png -UseBasicParsing
           }
 
           # a second window that watches this PC through the sharing
