@@ -224,12 +224,13 @@ function render() {
 function pageWidth() {
   var p = $("dashPage"), cs = getComputedStyle(p);
   var w = (p.clientWidth || document.documentElement.clientWidth || window.innerWidth) - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
-  return Math.max(240, Math.round(w));
+  return Math.max(240, Math.round(w));     // 240 also means "not laid out yet"
 }
 function picture() {
   clearTimeout(picTimer);
   if (document.hidden || page != "dash") return;
   var w = pageWidth(), h = window.innerHeight - document.querySelector("header").offsetHeight;
+  if (w <= 240 && (picture.waits = (picture.waits || 0) + 1) < 40) { picTimer = setTimeout(picture, 100); return; }   // the page has no real size yet
   var dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
   var img = new Image();
   img.onload = function () {
