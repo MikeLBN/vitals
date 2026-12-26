@@ -130,7 +130,7 @@ namespace Vitals
         void ShowSteady()
         {
             steadyBtn.Primary = hub.Cfg.procSteady;
-            steadyBtn.Text = hub.Cfg.procSteady ? "✓ Steady order" : "Steady order";
+            steadyBtn.Icon = hub.Cfg.procSteady ? "check" : null;
             steadyBtn.Invalidate();
             if (IsHandleCreated) PerformLayout();
         }
@@ -451,11 +451,21 @@ namespace Vitals
             var hf = Theme.Font(12); var hb = Theme.Bold(12);
             for (int c = 0; c < 6; c++)
             {
-                string t = Cols[c] + (c == sortCol ? (sortDesc ? "  ▾" : "  ▴") : "");
+                string t = Cols[c];
                 var f = c == sortCol ? hb : hf;
                 Color col = c == sortCol || c == hoverHead ? Theme.Text : Theme.Text3;
-                if (c == 0) Draw.Text(g, t, f, col, left + Theme.F(12), hy + Theme.F(6), 0);
-                else Draw.Text(g, t, f, col, ed[c], hy + Theme.F(6), 2);
+                float isz = Theme.F(12), iy = hy + Theme.F(6) + (Draw.Measure(g, t, f).Height - isz) / 2;
+                if (c == 0)
+                {
+                    float w = Draw.Text(g, t, f, col, left + Theme.F(12), hy + Theme.F(6), 0);
+                    if (c == sortCol) Icons.Draw(g, sortDesc ? "chevron" : "chevronup", new RectangleF(left + Theme.F(16) + w, iy, isz, isz), col);
+                }
+                else
+                {
+                    float rx = c == sortCol ? ed[c] - isz - Theme.F(4) : ed[c];
+                    Draw.Text(g, t, f, col, rx, hy + Theme.F(6), 2);
+                    if (c == sortCol) Icons.Draw(g, sortDesc ? "chevron" : "chevronup", new RectangleF(ed[c] - isz, iy, isz, isz), col);
+                }
             }
             float top = HeadH + Theme.F(30);
             float bottom = Height - Theme.F(30);

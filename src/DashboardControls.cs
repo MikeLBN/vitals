@@ -1,4 +1,4 @@
-// Vitals - dashboard tiles you can use: Sound (output, volume, mute, media keys), PC (power plan, lock, sleep,
+// Vitals - dashboard tiles you can use (icons from Fluent UI System Icons): Sound (output, volume, mute, media keys), PC (power plan, lock, sleep,
 // restart, shut down) and FPS. In a window that watches another PC they act on that PC, when it allows actions.
 using System;
 using System.Collections.Generic;
@@ -168,7 +168,7 @@ namespace Vitals
                     float bw = Theme.F(46), bh = Theme.F(30), gap = Theme.F(8);
                     float x = r.X + (r.Width - (bw * 3 + gap * 2)) / 2;
                     Button(g, d, new RectangleF(x, y, bw, bh), "media:prev", "prev", null, false, act);
-                    Button(g, d, new RectangleF(x + bw + gap, y, bw, bh), "media:play", "play", null, false, act);
+                    Button(g, d, new RectangleF(x + bw + gap, y, bw, bh), "media:play", "playpause", null, false, act);
                     Button(g, d, new RectangleF(x + (bw + gap) * 2, y, bw, bh), "media:next", "next", null, false, act);
                 }
             }
@@ -229,75 +229,9 @@ namespace Vitals
                 if (spark.Width > Theme.F(40) && spark.Height > Theme.F(14)) Draw.Spark(g, spark, hub, s, d.RangeSeconds, Theme.Gpu);
             }
 
-            // ---- glyphs: simple vector shapes ----
+            // ---- icons ----
 
-            static void Glyph(Graphics g, string name, RectangleF r, Color c)
-            {
-                float w = Math.Max(1f, Theme.F(1.6f));
-                using (var pen = new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                using (var br = new SolidBrush(c))
-                {
-                    float x = r.X, y = r.Y, s = r.Width;
-                    switch (name)
-                    {
-                        case "speaker":
-                        case "muted":
-                            {
-                                var p = new[] { new PointF(x + s * 0.08f, y + s * 0.36f), new PointF(x + s * 0.28f, y + s * 0.36f), new PointF(x + s * 0.52f, y + s * 0.14f), new PointF(x + s * 0.52f, y + s * 0.86f), new PointF(x + s * 0.28f, y + s * 0.64f), new PointF(x + s * 0.08f, y + s * 0.64f) };
-                                g.FillPolygon(br, p);
-                                if (name == "muted")
-                                {
-                                    g.DrawLine(pen, x + s * 0.66f, y + s * 0.36f, x + s * 0.92f, y + s * 0.64f);
-                                    g.DrawLine(pen, x + s * 0.92f, y + s * 0.36f, x + s * 0.66f, y + s * 0.64f);
-                                }
-                                else
-                                {
-                                    g.DrawArc(pen, x + s * 0.42f, y + s * 0.3f, s * 0.3f, s * 0.4f, -50, 100);
-                                    g.DrawArc(pen, x + s * 0.4f, y + s * 0.14f, s * 0.52f, s * 0.72f, -50, 100);
-                                }
-                                break;
-                            }
-                        case "play":
-                            g.FillPolygon(br, new[] { new PointF(x + s * 0.12f, y + s * 0.14f), new PointF(x + s * 0.52f, y + s * 0.5f), new PointF(x + s * 0.12f, y + s * 0.86f) });
-                            g.FillRectangle(br, x + s * 0.62f, y + s * 0.16f, s * 0.1f, s * 0.68f);
-                            g.FillRectangle(br, x + s * 0.8f, y + s * 0.16f, s * 0.1f, s * 0.68f);
-                            break;
-                        case "next":
-                            g.FillPolygon(br, new[] { new PointF(x + s * 0.14f, y + s * 0.16f), new PointF(x + s * 0.66f, y + s * 0.5f), new PointF(x + s * 0.14f, y + s * 0.84f) });
-                            g.FillRectangle(br, x + s * 0.72f, y + s * 0.16f, s * 0.12f, s * 0.68f);
-                            break;
-                        case "prev":
-                            g.FillPolygon(br, new[] { new PointF(x + s * 0.86f, y + s * 0.16f), new PointF(x + s * 0.34f, y + s * 0.5f), new PointF(x + s * 0.86f, y + s * 0.84f) });
-                            g.FillRectangle(br, x + s * 0.16f, y + s * 0.16f, s * 0.12f, s * 0.68f);
-                            break;
-                        case "lock":
-                            g.DrawArc(pen, x + s * 0.28f, y + s * 0.06f, s * 0.44f, s * 0.5f, 180, 180);
-                            g.DrawLine(pen, x + s * 0.28f, y + s * 0.31f, x + s * 0.28f, y + s * 0.44f);
-                            g.DrawLine(pen, x + s * 0.72f, y + s * 0.31f, x + s * 0.72f, y + s * 0.44f);
-                            Draw.FillRound(g, new RectangleF(x + s * 0.14f, y + s * 0.44f, s * 0.72f, s * 0.5f), s * 0.1f, c);
-                            break;
-                        case "sleep":
-                            using (var path = new GraphicsPath())
-                            {
-                                path.AddArc(x + s * 0.1f, y + s * 0.1f, s * 0.8f, s * 0.8f, 0, 360);
-                                using (var cut = new GraphicsPath())
-                                {
-                                    cut.AddEllipse(x + s * 0.36f, y - s * 0.02f, s * 0.7f, s * 0.7f);
-                                    using (var reg = new Region(path)) { reg.Exclude(cut); g.FillRegion(br, reg); }
-                                }
-                            }
-                            break;
-                        case "restart":
-                            g.DrawArc(pen, x + s * 0.12f, y + s * 0.12f, s * 0.76f, s * 0.76f, -60, 300);
-                            g.FillPolygon(br, new[] { new PointF(x + s * 0.62f, y + s * 0.02f), new PointF(x + s * 0.92f, y + s * 0.2f), new PointF(x + s * 0.62f, y + s * 0.38f) });
-                            break;
-                        case "power":
-                            g.DrawArc(pen, x + s * 0.12f, y + s * 0.16f, s * 0.76f, s * 0.76f, -55, 290);
-                            g.DrawLine(pen, x + s * 0.5f, y + s * 0.06f, x + s * 0.5f, y + s * 0.46f);
-                            break;
-                    }
-                }
-            }
+            static void Glyph(Graphics g, string name, RectangleF r, Color c) { Icons.Draw(g, name, r, c); }     // Fluent UI System Icons
         }
 
         // ---- using them ----

@@ -535,10 +535,11 @@ namespace Vitals
             return counts;
         }
 
-        // ---- icons (simple vector shapes) ----
+        // ---- icons: Fluent UI System Icons (Icons.cs); only the Vitals logo is drawn here ----
 
         public static void Icon(Graphics g, string name, RectangleF r, Color c)
         {
+            if (name != "pulse" && Icons.Has(name)) { Icons.Draw(g, name, r, c); return; }     // Fluent UI System Icons; the logo stays our own
             float w = Math.Max(1f, Theme.F(1.6f));
             using (var pen = new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             using (var br = new SolidBrush(c))
@@ -546,77 +547,6 @@ namespace Vitals
                 float x = r.X, y = r.Y, s = Math.Min(r.Width, r.Height);
                 switch (name)
                 {
-                    case "pin":
-                        {
-                            // map pin outline
-                            using (var p = new GraphicsPath())
-                            {
-                                p.AddArc(x + s * 0.22f, y + s * 0.08f, s * 0.56f, s * 0.56f, 150, 240);
-                                p.AddLine(x + s * 0.74f, y + s * 0.5f, x + s * 0.5f, y + s * 0.92f);
-                                p.AddLine(x + s * 0.5f, y + s * 0.92f, x + s * 0.26f, y + s * 0.5f);
-                                p.CloseFigure();
-                                g.DrawPath(pen, p);
-                            }
-                            g.DrawEllipse(pen, x + s * 0.41f, y + s * 0.27f, s * 0.18f, s * 0.18f);
-                            break;
-                        }
-                    case "pinned":
-                        {
-                            using (var p = new GraphicsPath())
-                            {
-                                p.AddArc(x + s * 0.22f, y + s * 0.08f, s * 0.56f, s * 0.56f, 150, 240);
-                                p.AddLine(x + s * 0.74f, y + s * 0.5f, x + s * 0.5f, y + s * 0.92f);
-                                p.AddLine(x + s * 0.5f, y + s * 0.92f, x + s * 0.26f, y + s * 0.5f);
-                                p.CloseFigure();
-                                g.FillPath(br, p);
-                            }
-                            using (var b2 = new SolidBrush(Theme.Panel)) g.FillEllipse(b2, x + s * 0.41f, y + s * 0.27f, s * 0.18f, s * 0.18f);
-                            break;
-                        }
-                    case "close":
-                        g.DrawLine(pen, x + s * 0.25f, y + s * 0.25f, x + s * 0.75f, y + s * 0.75f);
-                        g.DrawLine(pen, x + s * 0.75f, y + s * 0.25f, x + s * 0.25f, y + s * 0.75f);
-                        break;
-                    case "chevron":
-                        g.DrawLines(pen, new[] { new PointF(x + s * 0.3f, y + s * 0.38f), new PointF(x + s * 0.5f, y + s * 0.6f), new PointF(x + s * 0.7f, y + s * 0.38f) });
-                        break;
-                    case "chevronright":
-                        g.DrawLines(pen, new[] { new PointF(x + s * 0.4f, y + s * 0.28f), new PointF(x + s * 0.62f, y + s * 0.5f), new PointF(x + s * 0.4f, y + s * 0.72f) });
-                        break;
-                    case "search":
-                        g.DrawEllipse(pen, x + s * 0.18f, y + s * 0.18f, s * 0.48f, s * 0.48f);
-                        g.DrawLine(pen, x + s * 0.58f, y + s * 0.58f, x + s * 0.82f, y + s * 0.82f);
-                        break;
-                    case "cog":
-                        {
-                            // a gear: 8 teeth around a ring, with a hole
-                            float cx = x + s / 2, cyy = y + s / 2, ro = s * 0.46f, ri = s * 0.33f;
-                            using (var p = new GraphicsPath())
-                            {
-                                var pts = new List<PointF>();
-                                for (int i = 0; i < 8; i++)
-                                {
-                                    double a0 = (i * 45 - 11) * Math.PI / 180, a1 = (i * 45 + 11) * Math.PI / 180;
-                                    double b0 = (i * 45 + 22.5 - 14) * Math.PI / 180, b1 = (i * 45 + 22.5 + 14) * Math.PI / 180;
-                                    pts.Add(new PointF(cx + ro * (float)Math.Cos(a0), cyy + ro * (float)Math.Sin(a0)));
-                                    pts.Add(new PointF(cx + ro * (float)Math.Cos(a1), cyy + ro * (float)Math.Sin(a1)));
-                                    pts.Add(new PointF(cx + ri * (float)Math.Cos(b0), cyy + ri * (float)Math.Sin(b0)));
-                                    pts.Add(new PointF(cx + ri * (float)Math.Cos(b1), cyy + ri * (float)Math.Sin(b1)));
-                                }
-                                p.AddPolygon(pts.ToArray());
-                                g.DrawPath(pen, p);
-                            }
-                            g.DrawEllipse(pen, cx - s * 0.13f, cyy - s * 0.13f, s * 0.26f, s * 0.26f);
-                            break;
-                        }
-                    case "tiles":
-                        {
-                            // four small tiles: shown on the dashboard
-                            float q = s * 0.3f, o1 = s * 0.17f, o2 = s * 0.53f;
-                            foreach (var px in new[] { o1, o2 }) foreach (var py in new[] { o1, o2 })
-                                    FillRound(g, new RectangleF(x + px, y + py, q, q), s * 0.06f, c);
-                            break;
-                        }
                     case "pulse":
                         g.DrawLines(pen, new[] { new PointF(x + s * 0.05f, y + s * 0.55f), new PointF(x + s * 0.3f, y + s * 0.55f), new PointF(x + s * 0.42f, y + s * 0.2f),
                                                  new PointF(x + s * 0.58f, y + s * 0.88f), new PointF(x + s * 0.7f, y + s * 0.55f), new PointF(x + s * 0.95f, y + s * 0.55f) });

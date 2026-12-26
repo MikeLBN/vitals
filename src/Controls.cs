@@ -41,6 +41,10 @@ namespace Vitals
     {
         bool hover, down;
         public bool Primary;
+        string icon;
+        /// <summary>A Fluent icon before the text (null for none).</summary>
+        public string Icon { get { return icon; } set { icon = value; OnTextChanged(EventArgs.Empty); } }
+        int IconRoom { get { return icon != null ? Theme.S(22) : 0; } }
         public DarkButton(string text)
         {
             Text = text;
@@ -52,7 +56,7 @@ namespace Vitals
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
-        protected override void OnTextChanged(EventArgs e) { Width = Theme.S(28) + TextRenderer.MeasureText(Text, Theme.Bold(13)).Width; Invalidate(); base.OnTextChanged(e); }
+        protected override void OnTextChanged(EventArgs e) { Width = Theme.S(28) + IconRoom + TextRenderer.MeasureText(Text, Theme.Bold(13)).Width; Invalidate(); base.OnTextChanged(e); }
         protected override void Render(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -67,7 +71,14 @@ namespace Vitals
             if (!Primary) using (var p = Theme.Round(r, Theme.F(7))) using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
             var f = Theme.Bold(13);
             var sz = Draw.Measure(g, Text, f);
-            Draw.Text(g, Text, f, Enabled ? (Primary ? Color.White : Theme.Text) : Theme.Text3, Width / 2f, (Height - sz.Height) / 2f, 1);
+            Color tc = Enabled ? (Primary ? Color.White : Theme.Text) : Theme.Text3;
+            if (icon != null)
+            {
+                float isz = Theme.F(16), x0 = (Width - (isz + Theme.F(6) + sz.Width)) / 2f;
+                Icons.Draw(g, icon, new RectangleF(x0, (Height - isz) / 2f, isz, isz), tc);
+                Draw.Text(g, Text, f, tc, x0 + isz + Theme.F(6), (Height - sz.Height) / 2f, 0);
+            }
+            else Draw.Text(g, Text, f, tc, Width / 2f, (Height - sz.Height) / 2f, 1);
         }
     }
 

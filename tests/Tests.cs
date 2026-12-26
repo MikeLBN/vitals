@@ -63,6 +63,7 @@ namespace Vitals
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
             Section("Actions from other devices, sound, power plans, FPS"); ActionTests();
+            Section("Fluent UI System Icons"); IconTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;

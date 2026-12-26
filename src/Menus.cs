@@ -33,13 +33,15 @@ namespace Vitals
                 e.TextColor = e.Item.Enabled ? Theme.Text : Theme.Text3;
                 base.OnRenderItemText(e);
             }
-            protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) { e.ArrowColor = Theme.Text2; base.OnRenderArrow(e); }
+            protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+            {
+                var r = e.ArrowRectangle; float s = Math.Min(r.Width, r.Height);
+                Icons.Draw(e.Graphics, "chevronright", new RectangleF(r.X + (r.Width - s) / 2, r.Y + (r.Height - s) / 2, s, s), Theme.Text2);
+            }
             protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
             {
                 var r = e.ImageRectangle;
-                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var pen = new Pen(Theme.Accent, Math.Max(1.5f, Theme.F(1.8f))))
-                    e.Graphics.DrawLines(pen, new[] { new PointF(r.X + r.Width * 0.22f, r.Y + r.Height * 0.52f), new PointF(r.X + r.Width * 0.42f, r.Y + r.Height * 0.72f), new PointF(r.X + r.Width * 0.78f, r.Y + r.Height * 0.3f) });
+                Icons.Draw(e.Graphics, "check", new RectangleF(r.X, r.Y, r.Width, r.Height), Theme.Accent);
             }
         }
 

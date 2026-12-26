@@ -1153,8 +1153,7 @@ namespace Vitals
             var st = g.Save();
             g.TranslateTransform(cx, cy);
             g.RotateTransform(-90 + 90 * t);
-            using (var pen = new Pen(Theme.Text2, Theme.F(1.8f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                g.DrawLines(pen, new[] { new PointF(-a, -a / 2), new PointF(0, a / 2), new PointF(a, -a / 2) });
+            Icons.Draw(g, "chevron", new RectangleF(-a * 1.6f, -a * 1.6f, a * 3.2f, a * 3.2f), Theme.Text2);
             g.Restore(st);
             float x = r.X + Theme.F(34);
             float w = Draw.Text(g, sc.Name, Theme.Bold(15), Theme.Text, x, r.Y + Theme.F(8), 0);
