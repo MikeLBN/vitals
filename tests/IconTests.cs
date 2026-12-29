@@ -6,6 +6,34 @@ namespace Vitals
 {
     static partial class TestMain
     {
+        /// <summary>Every setting survives saving and loading (v1.0.34 forgot the color level).</summary>
+        static void ConfigRoundTripTests()
+        {
+            var a = new Config();
+            var odd = new System.Collections.Generic.Dictionary<string, int> { { "intervalMs", 2000 }, { "historyMinutes", 15 }, { "chartSeconds", 600 }, { "sharePort", 9090 },
+                { "scaleMode", 2 }, { "scaleCols", 6 }, { "themeLevel", 3 }, { "winX", 120 }, { "winY", 80 }, { "winW", 1300 }, { "winH", 900 } };
+            var fields = typeof(Config).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            foreach (var f in fields)
+            {
+                if (f.FieldType == typeof(bool)) f.SetValue(a, !(bool)f.GetValue(a));
+                else if (f.FieldType == typeof(int)) f.SetValue(a, odd.ContainsKey(f.Name) ? odd[f.Name] : 7);
+                else if (f.FieldType == typeof(string)) f.SetValue(a, f.Name == "lhmUrl" ? "http://10.0.0.5:8085" : "x-" + f.Name);
+                else if (f.FieldType == typeof(System.Collections.Generic.List<string>)) f.SetValue(a, new System.Collections.Generic.List<string> { f.Name == "groups" ? "g1|Group|0" : "chart:cpu|w" });
+            }
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vitals-roundtrip.json");
+            a.Save(path);
+            var b = Config.FromJson(System.IO.File.ReadAllText(path));
+            System.IO.File.Delete(path);
+            var lost = new System.Collections.Generic.List<string>();
+            foreach (var f in fields)
+            {
+                object x = f.GetValue(a), y = f.GetValue(b);
+                bool same = x is System.Collections.Generic.List<string> ? string.Join(";", ((System.Collections.Generic.List<string>)x).ToArray()) == string.Join(";", ((System.Collections.Generic.List<string>)y).ToArray()) : Equals(x, y);
+                if (!same) lost.Add(f.Name);
+            }
+            Check(lost.Count == 0, "every setting is saved and loaded" + (lost.Count > 0 ? "; lost: " + string.Join(", ", lost.ToArray()) : " (" + fields.Length + " of them, color level included)"));
+        }
+
         static void UserTileTests()
         {
             // on this PC: Add tile offers Users before any session was read, and once added the tile shows and fills
@@ -21,6 +49,7 @@ namespace Vitals
             Check(hub.WantUsers, "and sessions are read from then on");
             System.Collections.Generic.List<UserSession> who;
             using (var ps = new ProcSampler()) { ps.Sample(); System.Threading.Thread.Sleep(300); ps.Sample(); who = Sessions.Read(ps.List); }
+            Check(who.Exists(u => u.User == Environment.UserName || u.User.EndsWith("\\" + Environment.UserName)), "the user name reads right: " + string.Join(", ", who.ConvertAll(u => u.User).ToArray()) + " (Windows says " + Environment.UserName + ")");
             typeof(Hub).GetProperty("Controls").SetValue(hub, Controls.Parse("{\"actions\":false,\"sessions\":" + Sessions.Json(who) + "}"), null);
             Check(d.ShowsForTest("card:users") && hub.Controls.Sessions.Count == who.Count, "it fills with the " + who.Count + " session(s) read here");
             // a remote window: only when the other PC's Vitals sends sessions
