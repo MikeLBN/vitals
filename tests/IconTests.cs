@@ -6,6 +6,32 @@ namespace Vitals
 {
     static partial class TestMain
     {
+        static void UserTileTests()
+        {
+            // on this PC: Add tile offers Users before any session was read, and once added the tile shows and fills
+            var cfg = new Config { autoUpdateCheck = false };
+            var hub = new Hub(cfg);
+            var d = new Dashboard(hub); d.Width = 1440; d.Height = 900; d.CreateControl();
+            Check(cfg.IndexOf("card:users") < 0 && !d.ShowsForTest("card:users"), "the default layout has no Users tile");
+            Check(d.AddableForTest("card:users"), "Add tile > Cards offers Users before anything was read");
+            Check(d.AddableForTest("chart:ping") && d.AddableForTest("ctl:fps"), "and latency and FPS, read on demand too");
+            d.AddForTest("card:users");
+            Check(d.ShowsForTest("card:users"), "added, the Users tile shows at once");
+            using (var b = new System.Drawing.Bitmap(1440, 900)) d.DrawToBitmap(b, new System.Drawing.Rectangle(0, 0, 1440, 900));   // empty: title only, no error
+            Check(hub.WantUsers, "and sessions are read from then on");
+            System.Collections.Generic.List<UserSession> who;
+            using (var ps = new ProcSampler()) { ps.Sample(); System.Threading.Thread.Sleep(300); ps.Sample(); who = Sessions.Read(ps.List); }
+            typeof(Hub).GetProperty("Controls").SetValue(hub, Controls.Parse("{\"actions\":false,\"sessions\":" + Sessions.Json(who) + "}"), null);
+            Check(d.ShowsForTest("card:users") && hub.Controls.Sessions.Count == who.Count, "it fills with the " + who.Count + " session(s) read here");
+            // a remote window: only when the other PC's Vitals sends sessions
+            var rh = new Hub(new Config(), "192.168.1.20", null, null);
+            var rd = new Dashboard(rh);
+            typeof(Hub).GetProperty("Controls").SetValue(rh, Controls.Parse("{\"actions\":false}"), null);
+            Check(!rd.AddableForTest("card:users"), "a remote window whose PC runs an older Vitals doesn't offer Users");
+            typeof(Hub).GetProperty("Controls").SetValue(rh, Controls.Parse("{\"actions\":false,\"sessions\":[]}"), null);
+            Check(rd.AddableForTest("card:users"), "one whose PC sends sessions does");
+        }
+
         static void UserTests()
         {
             var a = new System.Collections.Generic.List<UserSession> {

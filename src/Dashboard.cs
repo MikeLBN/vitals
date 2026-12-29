@@ -989,13 +989,7 @@ namespace Vitals
                     var tile = Make(key + "|s");
                     if (tile == null) continue;
                     bool has = tile.Available(hub);
-                    var it = Menus.Item(gi, tile.Title + (has ? "" : " (this PC doesn't report it)"), () =>
-                    {
-                        // after the last row, so the gaps you left stay empty
-                        var none = sections[0];
-                        l.Add(Config.Entry(key, key.StartsWith("gauge:") ? 's' : 'w', 0, EndRow(none), ""));
-                        Changed();
-                    });
+                    var it = Menus.Item(gi, tile.Title + (has ? "" : " (this PC doesn't report it)"), () => AddTile(key));
                     it.Enabled = has;
                     n++;
                 }
@@ -1744,7 +1738,7 @@ namespace Vitals
                     case "nics": return h.NicHw.Count > 0;
                     case "memory": return h.Pick(Role.MemUsed) != null || h.Pick(Role.MemLoad) != null;
                     case "battery": return h.Pick(Role.Battery) != null;
-                    case "users": return h.Controls != null && h.Controls.Sessions.Count > 0;
+                    case "users": return !h.IsRemote || (h.Controls != null && h.Controls.HasSessions);    // read once the tile is there
                     default: return true;
                 }
             }
@@ -1785,7 +1779,7 @@ namespace Vitals
             {
                 var list = d.hub.Controls != null ? d.hub.Controls.Sessions : new List<UserSession>();
                 int remote = 0; foreach (var u in list) if (u.Remote) remote++;
-                TileTitle(g, R, "Users", list.Count + " signed in" + (remote > 0 ? " · " + remote + " remote" : ""));
+                TileTitle(g, R, "Users", list.Count == 0 ? null : list.Count + " signed in" + (remote > 0 ? " · " + remote + " remote" : ""));
                 float y = R.Y + Theme.F(42), rowH = Theme.F(36);
                 var nf = Theme.Bold(12.5f); var sf = Theme.Font(11.5f); var vf = Theme.Font(12.5f);
                 float numW = Theme.F(64), right = R.Right - Theme.F(14);
@@ -1995,8 +1989,11 @@ namespace Vitals
                         {
                             var ss = hub.Controls != null ? hub.Controls.Sessions : new List<UserSession>();
                             int rem = 0; foreach (var u in ss) if (u.Remote) rem++;
-                            lines.Add(new KeyValuePair<string, string>("Signed in", ss.Count.ToString()));
-                            lines.Add(new KeyValuePair<string, string>("Remote", rem.ToString()));
+                            if (ss.Count > 0)       // nothing until the first read
+                            {
+                                lines.Add(new KeyValuePair<string, string>("Signed in", ss.Count.ToString()));
+                                lines.Add(new KeyValuePair<string, string>("Remote", rem.ToString()));
+                            }
                             break;
                         }
                     case "coreclocks":
@@ -2263,6 +2260,18 @@ namespace Vitals
         }
 
         /// <summary>What a drag and drop does, for the tests.</summary>
+        /// <summary>Add tile: after the last row, so the gaps you left stay empty.</summary>
+        void AddTile(string key)
+        {
+            hub.Cfg.Layout.Add(Config.Entry(key, key.StartsWith("gauge:") ? 's' : 'w', 0, EndRow(sections[0]), ""));
+            Changed();
+        }
+
+        /// <summary>For the tests: whether Add tile offers the key (not grayed out), as the menu decides.</summary>
+        public bool AddableForTest(string key) { var t = Make(key + "|s"); return t != null && hub.Cfg.IndexOf(key) < 0 && t.Available(hub); }
+        public void AddForTest(string key) { layoutVersion = -1; DoLayout(); AddTile(key); layoutVersion = -1; DoLayout(); }
+        public bool ShowsForTest(string key) { foreach (var t in tiles) if (t.Key == key) return true; return false; }
+
         public void DropForTest(string key, int col, int row) { DropForTest(key, "", col, row); }
 
         public void DropForTest(string key, string group, int col, int row)

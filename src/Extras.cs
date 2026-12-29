@@ -25,6 +25,7 @@ namespace Vitals
         public string Output, Plan, FpsNote;
         public List<Choice> Outputs = new List<Choice>(), Plans = new List<Choice>();
         public List<UserSession> Sessions = new List<UserSession>();     // who is signed in
+        public bool HasSessions;                                         // the PC's Vitals sends them (v1.0.34 and later)
 
         public static Controls Parse(string json) { return From(Json.Parse(json) as Dictionary<string, object>); }
 
@@ -35,7 +36,7 @@ namespace Vitals
             if (c.FpsNote == "") c.FpsNote = null;
             List(d, "outputs", c.Outputs);
             List(d, "plans", c.Plans);
-            object sv; if (d.TryGetValue("sessions", out sv)) c.Sessions = Vitals.Sessions.Parse(sv);
+            object sv; if (d.TryGetValue("sessions", out sv)) { c.Sessions = Vitals.Sessions.Parse(sv); c.HasSessions = true; }
             return c;
         }
 
