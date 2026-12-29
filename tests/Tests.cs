@@ -64,6 +64,7 @@ namespace Vitals
             Section("Processes: rows that don't jump around"); SteadyTests();
             Section("Actions from other devices, sound, power plans, FPS"); ActionTests();
             Section("Fluent UI System Icons"); IconTests();
+            Section("Users signed in"); UserTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -1254,6 +1255,21 @@ namespace Vitals
             cfg.scaleMode = 1; cfg.scaleCols = 8;
             Shoot(hub, outDir, "dashboard-scaled", new Size(900, 700), 0, null);
             cfg.scaleMode = 0; cfg.scaleCols = 0;
+            // who is signed in to the build machine, read for real
+            List<UserSession> who;
+            using (var ps = new ProcSampler()) { ps.Sample(); System.Threading.Thread.Sleep(500); ps.Sample(); who = Sessions.Read(ps.List); }
+            Console.WriteLine("Signed-in sessions on this machine: " + who.Count);
+            foreach (var u in who) Console.WriteLine("  session " + u.Id + ": " + (u.Remote ? "remote" : "at the PC") + ", " + u.State + ", CPU " + u.Cpu.ToString("0.0") + " %, memory " + (u.Mem / 1048576).ToString("0") + " MB");
+            var ctl = Controls.Parse("{\"actions\":false,\"sessions\":" + Sessions.Json(who) + "}");
+            typeof(Hub).GetProperty("Controls").SetValue(hub, ctl, null);
+            var keepT = cfg.tiles;
+            cfg.tiles = new List<string> { "card:users|w|0,0", "card:users|s|4,0", "gauge:CpuLoad|s|6,0", "gauge:CpuTemp|s|0,1", "chart:cpu|w|2,1" };
+            Shoot(hub, outDir, "dashboard-users", new Size(1440, 520), 0, null);
+            cfg.tiles = keepT;
+            // the other color levels
+            Theme.Apply(0); Shoot(hub, outDir, "dashboard-near-black", new Size(1440, 940), 0, null);
+            Theme.Apply(3); Shoot(hub, outDir, "dashboard-light", new Size(1440, 940), 0, null);
+            Theme.Apply(1);
             Shoot(hub, outDir, "processes", new Size(1440, 940), 2, null);
             Shoot(hub, outDir, "settings", new Size(1100, 940), 3, null);
             Shoot(hub, outDir, "settings-full", new Size(1100, 3600), 3, null);

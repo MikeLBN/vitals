@@ -63,7 +63,7 @@ namespace Vitals
 
         public static void Card(Graphics g, RectangleF r, Color fill)
         {
-            using (var p = Theme.Round(r, Theme.F(12)))
+            using (var p = Theme.Round(r, Theme.F(8)))
             {
                 using (var b = new SolidBrush(fill)) g.FillPath(b, p);
                 using (var pen = new Pen(Theme.Border, 1)) g.DrawPath(pen, p);
@@ -86,50 +86,20 @@ namespace Vitals
         public static void Gauge(Graphics g, RectangleF box, float frac, Func<float, Color> colorAt, string number, string unit, string label, string sub)
         {
             float size = GaugeSize(g, box, label, sub);
-            float thick = Math.Max(Theme.F(6), size * 0.075f);
+            float thick = Math.Max(Theme.F(4), size * 0.045f);
             var arc = new RectangleF(box.X + (box.Width - size) / 2 + thick / 2 + Theme.F(4), box.Y + thick / 2 + Theme.F(4), size - thick - Theme.F(8), size - thick - Theme.F(8));
             float cx = arc.X + arc.Width / 2, cy = arc.Y + arc.Height / 2;
 
             using (var pen = new Pen(Theme.Panel2, thick) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 g.DrawArc(pen, arc, 135, 270);
 
-            // ticks at every 10 %
-            float rOut = arc.Width / 2 - thick / 2 - Theme.F(5), rIn = rOut - Theme.F(4);
-            using (var tp = new Pen(Theme.A(Theme.Text3, 140), Math.Max(1f, Theme.F(1.2f))))
-                for (int i = 0; i <= 10; i++)
-                {
-                    double a = (135 + 27 * i) * Math.PI / 180;
-                    float ri = i % 5 == 0 ? rIn - Theme.F(3) : rIn;
-                    g.DrawLine(tp, cx + (float)Math.Cos(a) * ri, cy + (float)Math.Sin(a) * ri, cx + (float)Math.Cos(a) * rOut, cy + (float)Math.Sin(a) * rOut);
-                }
-
             if (!float.IsNaN(frac))
             {
                 float f = Math.Max(0, Math.Min(1, frac));
                 float sweep = 270 * f;
                 if (sweep > 0.3f)
-                {
-                    // soft glow under the arc, then the arc in short pieces so its color can change along the way
-                    Color end = colorAt(f);
-                    using (var glow = new Pen(Theme.A(end, 38), thick * 1.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                        g.DrawArc(glow, arc, 135, sweep);
-                    int pieces = Math.Max(1, (int)(sweep / 4));
-                    float step = sweep / pieces;
-                    for (int i = 0; i < pieces; i++)
-                    {
-                        float t = (i + 0.5f) / pieces * f;
-                        using (var pen = new Pen(colorAt(t), thick))
-                        {
-                            pen.StartCap = i == 0 ? LineCap.Round : LineCap.Flat;
-                            pen.EndCap = i == pieces - 1 ? LineCap.Round : LineCap.Flat;
-                            g.DrawArc(pen, arc, 135 + i * step, step + (i == pieces - 1 ? 0 : 0.6f));
-                        }
-                    }
-                    // end marker
-                    double ea = (135 + sweep) * Math.PI / 180;
-                    float rr = arc.Width / 2;
-                    Dot(g, cx + (float)Math.Cos(ea) * rr, cy + (float)Math.Sin(ea) * rr, thick * 0.28f, Color.FromArgb(235, 255, 255, 255));
-                }
+                    using (var pen = new Pen(colorAt(f), thick) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawArc(pen, arc, 135, sweep);        // one flat color, as Windows' own progress rings
             }
 
             // number + unit in the middle
@@ -144,20 +114,23 @@ namespace Vitals
 
             // label in the gap at the bottom, the min / max line under it
             var lf = Theme.Bold(Math.Max(10.5f, Math.Min(14, size / Theme.K * 0.075f)));
-            float ly = cy + arc.Height * 0.36f;
-            TextFit(g, label, lf, Theme.Text, cx, ly, arc.Width * 0.8f, 1);
+            float ly = LabelTop(cy, arc.Height, thick);
+            TextFit(g, label, lf, Theme.Text, cx, ly, arc.Width * 0.95f, 1);
             if (!string.IsNullOrEmpty(sub))
                 TextFit(g, sub, Theme.Font(Math.Max(9.5f, Math.Min(12, size / Theme.K * 0.06f))), Theme.Text3, cx, ly + Measure(g, "Ag", lf).Height + Theme.F(1), arc.Width, 1);
         }
 
         /// <summary>Where the gauge's last line of text ends for a dial of this size.</summary>
+        /// <summary>The name's top: just under the arc's two ends, so it never touches them.</summary>
+        static float LabelTop(float cy, float arcH, float thick) { return cy + arcH / 2 * 0.7071f + thick / 2 + Theme.F(1); }
+
         public static float GaugeBottom(Graphics g, RectangleF box, float size, string sub)
         {
-            float thick = Math.Max(Theme.F(6), size * 0.075f);
+            float thick = Math.Max(Theme.F(4), size * 0.045f);
             float arcH = size - thick - Theme.F(8);
             float cy = box.Y + thick / 2 + Theme.F(4) + arcH / 2;
             var lf = Theme.Bold(Math.Max(10.5f, Math.Min(14, size / Theme.K * 0.075f)));
-            float bottom = cy + arcH * 0.36f + Measure(g, "Ag", lf).Height;
+            float bottom = LabelTop(cy, arcH, thick) + Measure(g, "Ag", lf).Height;
             if (!string.IsNullOrEmpty(sub)) bottom += Theme.F(1) + Measure(g, "Ag", Theme.Font(Math.Max(9.5f, Math.Min(12, size / Theme.K * 0.06f)))).Height;
             return bottom;
         }
@@ -298,12 +271,23 @@ namespace Vitals
                             path.AddLines(arr);
                             path.AddLine(arr[arr.Length - 1].X, plot.Bottom, arr[0].X, plot.Bottom);
                             path.CloseFigure();
-                            using (var lb = new LinearGradientBrush(new PointF(0, plot.Y - 1), new PointF(0, plot.Bottom + 1), Theme.A(se.Color, 80), Theme.A(se.Color, 4)))
-                                g.FillPath(lb, path);
+                            using (var fb = new SolidBrush(Theme.A(se.Color, 26))) g.FillPath(fb, path);
                         }
                     }
-                    using (var pen = new Pen(se.Color, Theme.F(1.7f)) { LineJoin = LineJoin.Round })
-                        g.DrawLines(pen, arr);
+                    if (se.S.Type == SensorType.Temperature && sc.Hi > sc.Lo)
+                    {
+                        // a temperature line takes its value's color along the way: seafoam turning plum when hot
+                        for (int i = 1; i < arr.Length; i++)
+                        {
+                            float v = sc.Lo + (plot.Bottom - (arr[i - 1].Y + arr[i].Y) / 2) / plot.Height * (sc.Hi - sc.Lo);
+                            if (Units.Fahrenheit) v = (v - 32) * 5 / 9;
+                            using (var pen = new Pen(Theme.Heat(v), Theme.F(1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                                g.DrawLine(pen, arr[i - 1], arr[i]);
+                        }
+                    }
+                    else
+                        using (var pen = new Pen(se.Color, Theme.F(1.5f)) { LineJoin = LineJoin.Round })
+                            g.DrawLines(pen, arr);
                 }
             }
             g.Clip = oldClip;
@@ -498,8 +482,8 @@ namespace Vitals
                 var br = new RectangleF(plot.X + b * bw + Theme.F(1), plot.Bottom - h, bw - Theme.F(2), h);
                 float mid = lo + (hi - lo) * (b + 0.5f) / bins;
                 Color bc = s.Type == SensorType.Temperature ? Theme.Heat(Units.Fahrenheit ? (mid - 32) * 5 / 9 : mid) : c;
-                using (var lb = new LinearGradientBrush(new PointF(0, br.Y - 1), new PointF(0, br.Bottom + 1), bc, Theme.A(bc, 90)))
-                using (var p = Theme.Round(br, Theme.F(3))) g.FillPath(lb, p);
+                using (var fb = new SolidBrush(bc))
+                using (var p = Theme.Round(br, Theme.F(2))) g.FillPath(fb, p);
             }
             using (var bp = new Pen(Theme.Grid)) g.DrawLine(bp, plot.X, plot.Bottom + 0.5f, plot.Right, plot.Bottom + 0.5f);
             Text(g, Units.Format(s.Type, Units.Fahrenheit && s.Type == SensorType.Temperature ? (lo - 32) * 5 / 9 : lo), lf, Theme.Text3, plot.X, plot.Bottom + Theme.F(3), 0);
@@ -564,10 +548,8 @@ namespace Vitals
                 case HardwareKind.Memory: return Theme.Mem;
                 case HardwareKind.Storage: return Theme.DiskRead;
                 case HardwareKind.Network: return Theme.NetDown;
-                case HardwareKind.Motherboard: case HardwareKind.SuperIO: case HardwareKind.EmbeddedController: return Theme.CpuTemp;
                 case HardwareKind.Battery: case HardwareKind.Psu: return Theme.Power;
-                case HardwareKind.Cooler: return Theme.C(0x5EEAD4);
-                default: return Theme.Text3;
+                default: return Theme.Sys;
             }
         }
     }

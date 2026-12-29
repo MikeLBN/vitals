@@ -24,6 +24,7 @@ namespace Vitals
         public bool Actions;                 // the PC allows actions from other devices
         public string Output, Plan, FpsNote;
         public List<Choice> Outputs = new List<Choice>(), Plans = new List<Choice>();
+        public List<UserSession> Sessions = new List<UserSession>();     // who is signed in
 
         public static Controls Parse(string json) { return From(Json.Parse(json) as Dictionary<string, object>); }
 
@@ -34,6 +35,7 @@ namespace Vitals
             if (c.FpsNote == "") c.FpsNote = null;
             List(d, "outputs", c.Outputs);
             List(d, "plans", c.Plans);
+            object sv; if (d.TryGetValue("sessions", out sv)) c.Sessions = Vitals.Sessions.Parse(sv);
             return c;
         }
 
@@ -470,6 +472,26 @@ namespace Vitals
             }
             if (wantFps) Fps.Want();
             Fps.Collect(into);
+            if (WantUsers) ReadUsers(); else if (usersProcs != null) { usersProcs.Dispose(); usersProcs = null; users = new List<UserSession>(); }
+        }
+
+        // ---- who is signed in (only while a tile shows it or someone reads the shared data) ----
+        public volatile bool WantUsers;
+        List<UserSession> users = new List<UserSession>();
+        ProcSampler usersProcs;
+        DateTime nextUsers = DateTime.MinValue;
+
+        void ReadUsers()
+        {
+            try
+            {
+                if (usersProcs == null) usersProcs = new ProcSampler();
+                usersProcs.Sample();            // CPU needs two samples: the first round counts it as 0
+                if (DateTime.UtcNow < nextUsers) { var u = new List<UserSession>(users); Sessions.Totals(u, usersProcs.List); users = u; return; }
+                nextUsers = DateTime.UtcNow.AddSeconds(2);
+                users = Sessions.Read(usersProcs.List);
+            }
+            catch (Exception ex) { App.LogQuiet(ex); }
         }
 
         /// <summary>Refreshes the device and plan lists on the next round (after a change).</summary>
@@ -486,7 +508,7 @@ namespace Vitals
             sb.Append("],\"plan\":").Append(Json.Write(plan ?? "")).Append(",\"plans\":[");
             var p = plans;
             for (int i = 0; i < p.Count; i++) sb.Append(i > 0 ? "," : "").Append("{\"id\":").Append(Json.Write(p[i].Id)).Append(",\"name\":").Append(Json.Write(p[i].Name)).Append('}');
-            sb.Append("],\"fps\":").Append(Json.Write(Fps.Note ?? "")).Append('}');
+            sb.Append("],\"fps\":").Append(Json.Write(Fps.Note ?? "")).Append(",\"sessions\":").Append(Sessions.Json(users)).Append('}');
             return sb.ToString();
         }
 
@@ -495,7 +517,7 @@ namespace Vitals
         public string Output { get { return audioId; } }
         public string Plan { get { return plan; } }
 
-        public void Dispose() { Ping.Dispose(); Fps.Dispose(); }
+        public void Dispose() { Ping.Dispose(); Fps.Dispose(); if (usersProcs != null) usersProcs.Dispose(); }
     }
 
     /// <summary>Everything a dashboard control can do, by name, here or for another device (the shared page, a remote window).

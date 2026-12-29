@@ -46,6 +46,7 @@ namespace Vitals
         void Census()
         {
             mainOf.Clear(); lineIds.Clear(); keys.Clear();
+            hub.WantUsers = hub.Cfg.IndexOf("card:users") >= 0;
             hub.WantPing = hub.Cfg.IndexOf("chart:ping") >= 0;      // latency and FPS are measured only while a tile shows them
             hub.WantFps = hub.Cfg.IndexOf("ctl:fps") >= 0;
             foreach (var t in tiles)
@@ -199,7 +200,7 @@ namespace Vitals
         {
             new[] { "Gauges", "gauge:CpuLoad", "gauge:CpuTemp", "gauge:CpuClock", "gauge:CpuPower", "gauge:GpuLoad", "gauge:GpuTemp", "gauge:GpuPower", "gauge:GpuMemLoad", "gauge:MemLoad", "gauge:DiskActive", "gauge:Battery" },
             new[] { "Charts", "chart:cpu", "chart:gpu", "chart:net", "chart:disk", "chart:mem", "chart:power", "chart:clocks", "chart:ping" },
-            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system" },
+            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system", "card:users" },
             new[] { "Controls", "ctl:sound", "ctl:pc", "ctl:fps" }
         };
 
@@ -1062,15 +1063,15 @@ namespace Vitals
                             if (Free(used, r, c, 1, 1))
                             {
                                 var cr = CellRect(sc, c, r, 1, 1);
-                                if (cr.IntersectsWith(clip)) Draw.FillRound(g, cr, Theme.F(12), Theme.A(Theme.Panel, 120));
+                                if (cr.IntersectsWith(clip)) Draw.FillRound(g, cr, Theme.F(8), Theme.A(Theme.Panel, 120));
                             }
                 }
                 // the ghost: the cells it lands on, or the heading of a closed group
                 var gr = dropSection == null ? RectangleF.Empty : dropAppend ? dropSection.Header : CellRect(dropSection, dropCol, dropRow, drag.W, drag.H);
                 if (!gr.IsEmpty)
                 {
-                    Draw.FillRound(g, gr, Theme.F(12), Theme.A(Theme.Accent, 26));
-                    using (var p = Theme.Round(gr, Theme.F(12))) using (var pen = new Pen(Theme.A(Theme.Accent, 150), Theme.F(1.5f)) { DashStyle = DashStyle.Dash }) g.DrawPath(pen, p);
+                    Draw.FillRound(g, gr, Theme.F(8), Theme.A(Theme.Accent, 26));
+                    using (var p = Theme.Round(gr, Theme.F(8))) using (var pen = new Pen(Theme.A(Theme.Accent, 150), Theme.F(1.5f)) { DashStyle = DashStyle.Dash }) g.DrawPath(pen, p);
                 }
             }
             foreach (var t in tiles)
@@ -1107,7 +1108,7 @@ namespace Vitals
                 g.TranslateTransform(0, dy);
                 var body = new RectangleF(dragGroup.Header.X - Theme.F(6), dragGroup.Header.Y - Theme.F(4), dragGroup.Header.Width + Theme.F(12), Math.Max(dragGroup.Header.Height, dragGroup.Bottom - dragGroup.Header.Y) + Theme.F(8));
                 Shadow(g, body);
-                Draw.FillRound(g, body, Theme.F(14), Theme.Bg);
+                Draw.FillRound(g, body, Theme.F(8), Theme.Bg);
                 PaintHeader(g, dragGroup, 0);
                 foreach (var t in dragGroup.Tiles) if (dragGroup.T > 0.001f) PaintTile(g, t, t.R, t.Size == 'x');
                 g.Restore(st3);
@@ -1134,11 +1135,11 @@ namespace Vitals
             var st = g.Save();
             bool hv = t == hover || t == open;
             Draw.Card(g, r, hv ? Theme.Mix(Theme.Panel, Theme.Hover, 0.3f) : Theme.Panel);
-            using (var p = Theme.Round(r, Theme.F(12))) g.SetClip(p, CombineMode.Intersect);
+            using (var p = Theme.Round(r, Theme.F(8))) g.SetClip(p, CombineMode.Intersect);
             try { t.Paint(g, this, r, opened); }
             finally { g.Restore(st); }
             if (hv)
-                using (var p = Theme.Round(r, Theme.F(12))) using (var pen = new Pen(Theme.A(Theme.Accent, t == open ? (int)(70 + 80 * openT) : 60), Theme.F(1.2f))) g.DrawPath(pen, p);
+                using (var p = Theme.Round(r, Theme.F(8))) using (var pen = new Pen(t == open ? Theme.A(Theme.Accent, (int)(60 + 80 * openT)) : Theme.A(Theme.Text, 30), Theme.F(1))) g.DrawPath(pen, p);
         }
 
         void PaintHeader(Graphics g, Section sc, float dy)
@@ -1146,7 +1147,7 @@ namespace Vitals
             var r = sc.Header;
             r.Offset(0, dy);
             bool hv = sc == hoverHeader || (dragging && dropSection == sc);
-            if (hv) Draw.FillRound(g, r, Theme.F(10), Theme.Panel);
+            if (hv) Draw.FillRound(g, r, Theme.F(6), Theme.Panel);
             // the arrow turns as the group opens and closes
             float cx = r.X + Theme.F(18), cy = r.Y + r.Height / 2, a = Theme.F(5);
             float t = Ease(sc.T);
@@ -1196,10 +1197,44 @@ namespace Vitals
 
         // ---- shared helpers ----
 
-        static void TileTitle(Graphics g, RectangleF r, string title, string right)
+        /// <summary>A tile's Fluent icon and its category color, by its title.</summary>
+        static bool TitleIcon(string title, out string icon, out Color c)
         {
-            Draw.TextFit(g, title, Theme.Bold(13.5f), Theme.Text, r.X + Theme.F(14), r.Y + Theme.F(11), r.Width - Theme.F(28) - (right == null ? 0 : Draw.Measure(g, right, Theme.Font(12)).Width + Theme.F(8)), 0);
+            icon = null; c = Theme.Sys;
+            switch (title)
+            {
+                case "Processor": case "Processor threads": case "Core clocks": icon = "cpu"; c = Theme.Cpu; break;
+                case "Clock speeds": icon = "speed"; c = Theme.Cpu; break;
+                case "Graphics": case "FPS": icon = "gpu"; c = Theme.Gpu; break;
+                case "Memory": case "Memory details": icon = "memory"; c = Theme.Mem; break;
+                case "Disks": case "Drives": icon = "disk"; c = Theme.DiskRead; break;
+                case "Drive health": icon = "health"; c = Theme.DiskRead; break;
+                case "Network": case "Network adapters": icon = "network"; c = Theme.NetDown; break;
+                case "Latency": icon = "globe"; c = Theme.NetDown; break;
+                case "Power": icon = "flash"; c = Theme.Power; break;
+                case "Battery": icon = "battery"; c = Theme.Power; break;
+                case "Sound": icon = "speaker"; c = Theme.Sound; break;
+                case "Users": icon = "people"; c = Theme.Users; break;
+                case "System": icon = "desktop"; c = Theme.Sys; break;
+            }
+            return icon != null;
+        }
+
+        /// <summary>The tile's title, after its icon where there's room; gives where the title ends.</summary>
+        static float TileTitle(Graphics g, RectangleF r, string title, string right, string iconKey = null)
+        {
+            string icon; Color ic;
+            float x = r.X + Theme.F(14);
+            if (TitleIcon(iconKey ?? title, out icon, out ic) && r.Width >= Theme.F(150))
+            {
+                Icons.Draw(g, icon, new RectangleF(x, r.Y + Theme.F(12), Theme.F(16), Theme.F(16)), ic);
+                x += Theme.F(23);
+            }
+            var f = Theme.Bold(13.5f);
+            float max = r.Right - Theme.F(14) - x - (right == null ? 0 : Draw.Measure(g, right, Theme.Font(12)).Width + Theme.F(8));
+            Draw.TextFit(g, title, f, Theme.Text, x, r.Y + Theme.F(11), max, 0);
             if (!string.IsNullOrEmpty(right)) Draw.Text(g, right, Theme.Font(12), Theme.Text3, r.Right - Theme.F(14), r.Y + Theme.F(13), 2);
+            return x + Math.Min(max, Draw.Measure(g, title, f).Width);
         }
 
         /// <summary>Lowest, average and highest over the chosen time range.</summary>
@@ -1247,6 +1282,19 @@ namespace Vitals
             if (s.Type == SensorType.Data) return s.Value * 1073741824.0;
             if (s.Type == SensorType.SmallData) return s.Value * 1048576.0;
             return s.Value;
+        }
+
+        /// <summary>The category color of a reading the dashboard picked for a role: CPU white, GPU lime, memory lavender and so on.</summary>
+        static Color RoleColor(Role role, Sensor s)
+        {
+            string n = role.ToString();
+            if (n.StartsWith("Cpu") || n == "Threads" || n == "Processes" || n == "Handles" || n == "BusClock") return Theme.Cpu;
+            if (n.StartsWith("Gpu")) return Theme.Gpu;
+            if (n.StartsWith("Mem") || n.StartsWith("Commit") || n == "Cached" || n == "Kernel") return Theme.Mem;
+            if (n.StartsWith("Disk")) return Theme.DiskRead;
+            if (n.StartsWith("Net") || n.StartsWith("Ping")) return Theme.NetDown;
+            if (n.StartsWith("Battery") || n.StartsWith("Power")) return Theme.Power;
+            return s != null ? Draw.KindColor(s.Kind) : Theme.Sys;
         }
 
         static Color ColorFor(Sensor s)
@@ -1302,18 +1350,18 @@ namespace Vitals
                         {
                             float scale = Math.Max(role == Role.GpuPower ? 150 : 45, s != null && !float.IsNaN(s.Max) ? s.Max * 1.15f : 0);
                             scale = (float)(Math.Ceiling(scale / 25) * 25);
-                            col = f => Theme.Mix(Theme.C(0xF5D90A), Theme.C(0xFF7A45), f);
+                            Color pc = RoleColor(role, s); col = f => pc;
                             return v / scale;
                         }
                     case SensorType.Clock:
                         {
                             float scale = (float)(Math.Ceiling(Math.Max(1000, (s != null && !float.IsNaN(s.Max) ? s.Max : 0) * 1.05f) / 500) * 500);
-                            col = f => Theme.Mix(Theme.C(0x38BDF8), Theme.C(0x9B6BFF), f);
+                            Color cc = RoleColor(role, s); col = f => cc;
                             return v / scale;
                         }
                     default:
-                        if (role == Role.Battery) { col = f => Theme.Heat(95f - f * 55f); return v / 100f; }
-                        col = f => Theme.Load(f);
+                        if (role == Role.Battery) { col = f => f < 0.2f ? Theme.TempHot : Theme.Power; return v / 100f; }
+                        Color lc = RoleColor(role, s); col = f => lc;
                         return v / 100f;
                 }
             }
@@ -1427,7 +1475,7 @@ namespace Vitals
                     var slot = new RectangleF(r.X + i * bw + (bw - inner) / 2, r.Y, inner, r.Height);
                     Draw.FillRound(g, slot, Math.Min(inner / 2, Theme.F(2)), Theme.Panel2);
                     float h = Math.Max(f > 0 ? Theme.F(2) : 0, slot.Height * f);
-                    Color c = type == SensorType.Temperature ? Theme.Heat(float.IsNaN(v) ? 40 : v) : type == SensorType.Clock ? Theme.Mix(Theme.C(0x38BDF8), Theme.C(0x9B6BFF), f) : Theme.Load(f);
+                    Color c = type == SensorType.Temperature ? Theme.Heat(float.IsNaN(v) ? 40 : v) : Draw.KindColor(list[i].Kind);
                     if (h > 0) Draw.FillRound(g, new RectangleF(slot.X, slot.Bottom - h, slot.Width, h), Math.Min(inner / 2, Theme.F(2)), c);
                 }
             }
@@ -1533,13 +1581,13 @@ namespace Vitals
                     {
                         var l = new List<Series>(); Add(l, h.Pick(Role.GpuLoad), Theme.Gpu, 0, "Load");
                         if (h.Pick(Role.GpuTemp) != null) Add(l, h.Pick(Role.GpuTemp), Theme.GpuTemp, 1, "Temperature");
-                        else Add(l, h.Pick(Role.GpuPower), Theme.Power, 1, "Power");      // integrated graphics have no temperature
+                        else Add(l, h.Pick(Role.GpuPower), Theme.GpuSecond, 1, "Power");      // integrated graphics have no temperature
                         return l;
                     });
                     case "net": return new ChartTile("Network", h => { var l = new List<Series>(); Add(l, h.Pick(Role.NetDown), Theme.NetDown, 0, "Download"); Add(l, h.Pick(Role.NetUp), Theme.NetUp, 0, "Upload"); return l; });
                     case "disk": return new ChartTile("Disks", h => { var l = new List<Series>(); Add(l, h.Pick(Role.DiskRead), Theme.DiskRead, 0, "Read"); Add(l, h.Pick(Role.DiskWrite), Theme.DiskWrite, 0, "Write"); return l; });
                     case "mem": return new ChartTile("Memory", h => { var l = new List<Series>(); Add(l, h.Pick(Role.MemLoad), Theme.Mem, 0, "Memory"); Add(l, h.Pick(Role.GpuMemLoad), Theme.Gpu, 0, "GPU memory"); return l; });
-                    case "power": return new ChartTile("Power", h => { var l = new List<Series>(); Add(l, h.Pick(Role.CpuPower), Theme.Power, 0, "CPU"); Add(l, h.Pick(Role.GpuPower), Theme.GpuTemp, 0, "GPU"); Add(l, h.Pick(Role.BatteryRate), Theme.Good, 0, "Battery"); return l; });
+                    case "power": return new ChartTile("Power", h => { var l = new List<Series>(); Add(l, h.Pick(Role.CpuPower), Theme.Cpu, 0, "CPU"); Add(l, h.Pick(Role.GpuPower), Theme.Gpu, 0, "GPU"); Add(l, h.Pick(Role.BatteryRate), Theme.Power, 0, "Battery"); return l; });
                     case "ping": return new ChartTile("Latency", h => { var l = new List<Series>(); Add(l, h.Pick(Role.PingRouter), Theme.NetDown, 0, "Router"); Add(l, h.Pick(Role.PingInternet), Theme.NetUp, 0, "Internet"); return l; }) { always = h => !h.IsRemote };
                     case "clocks": return new ChartTile("Clock speeds", h =>
                     {
@@ -1573,9 +1621,8 @@ namespace Vitals
                     Draw.Spark(g, new RectangleF(r.X + Theme.F(10), r.Y + Theme.F(92), r.Width - Theme.F(20), r.Bottom - r.Y - Theme.F(102)), hub, s, d.RangeSeconds, list[0].Color);
                     return;
                 }
-                TileTitle(g, r, Title, null);
                 // legend after the title
-                float lx = r.X + Theme.F(14) + Draw.Measure(g, Title, Theme.Bold(13.5f)).Width + Theme.F(16);
+                float lx = TileTitle(g, r, Title, null) + Theme.F(16);
                 var lf = Theme.Font(12); var vf = Theme.Bold(12);
                 foreach (var se in list)
                 {
@@ -1595,8 +1642,9 @@ namespace Vitals
                     foreach (var se in list)
                     {
                         float lo, avg, hi; Stats(hub, se.S, d.RangeSeconds, out lo, out avg, out hi);
-                        items.Add(new KeyValuePair<string, string>(se.Label + " average", Units.Format(se.S.Type, avg)));
-                        items.Add(new KeyValuePair<string, string>(se.Label + " highest", Units.Format(se.S.Type, hi)));
+                        string sl = se.Label == "Temperature" ? "Temp" : se.Label;
+                        items.Add(new KeyValuePair<string, string>(sl + " avg", Units.Format(se.S.Type, avg)));
+                        items.Add(new KeyValuePair<string, string>(sl + " max", Units.Format(se.S.Type, hi)));
                     }
                     int per = Math.Min(4, items.Count);
                     float h = Theme.F(38) * ((items.Count + per - 1) / per);
@@ -1679,6 +1727,7 @@ namespace Vitals
                     case "memory": return new CardTile(k, "Memory details");
                     case "battery": return new CardTile(k, "Battery");
                     case "system": return new CardTile(k, "System");
+                    case "users": return new CardTile(k, "Users");
                 }
                 return null;
             }
@@ -1695,6 +1744,7 @@ namespace Vitals
                     case "nics": return h.NicHw.Count > 0;
                     case "memory": return h.Pick(Role.MemUsed) != null || h.Pick(Role.MemLoad) != null;
                     case "battery": return h.Pick(Role.Battery) != null;
+                    case "users": return h.Controls != null && h.Controls.Sessions.Count > 0;
                     default: return true;
                 }
             }
@@ -1725,7 +1775,36 @@ namespace Vitals
                     case "nics": Nics(g, d, r); break;
                     case "memory": Memory(g, d, r); break;
                     case "battery": Battery(g, d, r); break;
+                    case "users": Users(g, d, r); break;
                     default: SystemCard(g, d, r); break;
+                }
+            }
+
+            /// <summary>Who is signed in: one row each, at the PC or remote, active, idle or disconnected, and what their processes use.</summary>
+            static void Users(Graphics g, Dashboard d, RectangleF R)
+            {
+                var list = d.hub.Controls != null ? d.hub.Controls.Sessions : new List<UserSession>();
+                int remote = 0; foreach (var u in list) if (u.Remote) remote++;
+                TileTitle(g, R, "Users", list.Count + " signed in" + (remote > 0 ? " · " + remote + " remote" : ""));
+                float y = R.Y + Theme.F(42), rowH = Theme.F(36);
+                var nf = Theme.Bold(12.5f); var sf = Theme.Font(11.5f); var vf = Theme.Font(12.5f);
+                float numW = Theme.F(64), right = R.Right - Theme.F(14);
+                foreach (var u in list)
+                {
+                    if (y + rowH > R.Bottom - Theme.F(6)) break;
+                    Color dot = u.State == "disconnected" ? Theme.Text3 : u.State == "idle" ? Theme.Mix(Theme.Users, Theme.Panel, 0.5f) : Theme.Users;
+                    Draw.Dot(g, R.X + Theme.F(18), y + Theme.F(9), Theme.F(3.5f), dot);
+                    float x = R.X + Theme.F(28), textW = right - numW * 2 - x;
+                    string where = u.Remote ? "Remote" + (u.Client != null ? " from " + u.Client : "") : "At the PC";
+                    string state = u.State == "disconnected" ? "Disconnected" : u.Idle >= 60 ? "Idle " + Draw.Ago(u.Idle) : "Active";
+                    float sw = Draw.Measure(g, state, sf).Width;
+                    float nw = Math.Min(Draw.Measure(g, u.User, nf).Width, Math.Max(Theme.F(40), textW - sw - Theme.F(8)));
+                    Draw.TextFit(g, u.User, nf, Theme.Text, x, y, nw + Theme.F(1), 0);
+                    Draw.TextFit(g, state, sf, Theme.Text3, x + nw + Theme.F(8), y + Theme.F(1), textW - nw - Theme.F(8), 0);
+                    Draw.TextFit(g, where, sf, Theme.Text3, x, y + Theme.F(16), textW, 0);
+                    Draw.Text(g, float.IsNaN(u.Cpu) ? "–" : Units.Format(SensorType.Load, u.Cpu), vf, Theme.Text, right - numW, y + Theme.F(6), 2);
+                    Draw.Text(g, double.IsNaN(u.Mem) ? "–" : Units.Format(SensorType.SmallData, (float)(u.Mem / 1048576.0)), vf, Theme.Text, right, y + Theme.F(6), 2);
+                    y += rowH;
                 }
             }
 
@@ -1758,7 +1837,7 @@ namespace Vitals
                     var slot = new RectangleF(area.X + col * bw + (bw - inner) / 2, area.Y + row * (rh + Theme.F(8)), inner, rh);
                     Draw.FillRound(g, slot, Math.Min(inner / 2, Theme.F(3)), Theme.Panel2);
                     float h = Math.Max(frac > 0 ? Theme.F(2) : 0, slot.Height * frac);
-                    Color c = type == SensorType.Load ? Theme.Load(frac) : Theme.Mix(Theme.C(0x38BDF8), Theme.C(0x9B6BFF), frac);
+                    Color c = Theme.Cpu;
                     if (h > 0) Draw.FillRound(g, new RectangleF(slot.X, slot.Bottom - h, slot.Width, h), Math.Min(inner / 2, Theme.F(3)), c);
                 }
                 // the average of all threads is the processor's load: left out when a gauge shows that
@@ -1798,7 +1877,7 @@ namespace Vitals
                     if (i == fit - 1 && fans.Count > fit) { Draw.Text(g, "+ " + (fans.Count - fit + 1) + " more", Theme.Font(12), Theme.Text3, R.X + Theme.F(14), y + Theme.F(4), 0); break; }
                     Line(g, R, y, f.Name, Units.Format(f), float.IsNaN(f.Value) || f.Value <= 0 ? Theme.Text3 : Theme.Text);
                     float top = Math.Max(1500, float.IsNaN(f.Max) ? 0 : f.Max);
-                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(20), R.Width - Theme.F(28), Theme.F(4)), f.Value / top, Theme.C(0x5EEAD4));
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(20), R.Width - Theme.F(28), Theme.F(4)), f.Value / top, Theme.Sys);
                     y += rowH;
                 }
             }
@@ -1819,7 +1898,7 @@ namespace Vitals
                     Draw.TextFit(g, name, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(14), y, R.Width - Theme.F(40) - rw, 0);
                     Draw.Text(g, right, Theme.Font(12), Theme.Text3, R.Right - Theme.F(14), y + Theme.F(1), 2);
                     float frac = used.Value / 100f;
-                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(20), R.Width - Theme.F(28), Theme.F(6)), frac, frac > 0.9f ? Theme.Bad : frac > 0.75f ? Theme.Warn : Theme.DiskRead);
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(20), R.Width - Theme.F(28), Theme.F(6)), frac, frac > 0.9f ? Theme.TempHot : Theme.DiskRead);
                     y += Theme.F(36);
                 }
             }
@@ -1910,6 +1989,14 @@ namespace Vitals
                             if (!d.MainElsewhere(hub.Pick(Role.CpuLoad), null)) lines.Add(new KeyValuePair<string, string>("Average", n > 0 ? Units.Format(SensorType.Load, sum / n) : "–"));
                             lines.Add(new KeyValuePair<string, string>("Busiest", Units.Format(SensorType.Load, top)));
                             strip = hub.Cores;
+                            break;
+                        }
+                    case "users":
+                        {
+                            var ss = hub.Controls != null ? hub.Controls.Sessions : new List<UserSession>();
+                            int rem = 0; foreach (var u in ss) if (u.Remote) rem++;
+                            lines.Add(new KeyValuePair<string, string>("Signed in", ss.Count.ToString()));
+                            lines.Add(new KeyValuePair<string, string>("Remote", rem.ToString()));
                             break;
                         }
                     case "coreclocks":
@@ -2052,7 +2139,7 @@ namespace Vitals
                 if (b != null)
                 {
                     float frac = b.Value / 100f;
-                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(2), R.Width - Theme.F(28), Theme.F(8)), frac, Theme.Heat(95f - frac * 55f));
+                    Draw.Bar(g, new RectangleF(R.X + Theme.F(14), y + Theme.F(2), R.Width - Theme.F(28), Theme.F(8)), frac, frac < 0.2f ? Theme.TempHot : Theme.Power);
                     y += Theme.F(18);
                 }
                 var items = new List<KeyValuePair<string, string>>();
@@ -2074,7 +2161,7 @@ namespace Vitals
             static void SystemCard(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
-                TileTitle(g, R, hub.IsRemote ? hub.MachineName : "System", null);
+                TileTitle(g, R, hub.IsRemote ? hub.MachineName : "System", null, "System");
                 var items = new List<KeyValuePair<string, string>>();
                 AddPick(items, hub, Role.Uptime, "Uptime");
                 AddPick(items, hub, Role.Processes, "Processes");

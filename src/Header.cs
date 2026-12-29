@@ -70,7 +70,7 @@ namespace Vitals
             bool lh = hover == hits.Count;
             if (lh) Draw.FillRound(g, logo, Theme.F(8), Theme.Panel);
             Draw.FillRound(g, ir, Theme.F(6), Dash ? Theme.Accent : Theme.A(Theme.Accent, 40));
-            Draw.Icon(g, "pulse", new RectangleF(ir.X + Theme.F(3), ir.Y + Theme.F(3), ir.Width - Theme.F(6), ir.Height - Theme.F(6)), Dash ? Color.White : Theme.Accent);
+            Draw.Icon(g, "pulse", new RectangleF(ir.X + Theme.F(3), ir.Y + Theme.F(3), ir.Width - Theme.F(6), ir.Height - Theme.F(6)), Dash ? Theme.OnAccent : Theme.Accent);
             hits.Add(new KeyValuePair<RectangleF, Action>(logo, () => { if (LogoClicked != null) LogoClicked(this, EventArgs.Empty); }));
             x += Theme.F(30);
             x += Draw.Text(g, "Vitals", nf, Theme.Text, x, cy - Draw.Measure(g, "Vitals", nf).Height / 2, 0) + Theme.F(26);
@@ -87,8 +87,8 @@ namespace Vitals
                 var sz = Draw.Measure(g, PageNames[i], f);
                 var r = new RectangleF(x, cy - Theme.F(15), sz.Width + Theme.F(24), Theme.F(30));
                 bool hv = hover == hits.Count;
-                if (i == Page) Draw.FillRound(g, r, Theme.F(8), Theme.Panel2);
-                else if (hv) Draw.FillRound(g, r, Theme.F(8), Theme.Panel);
+                if (i == Page) Draw.FillRound(g, r, Theme.F(4), Theme.Panel2);
+                else if (hv) Draw.FillRound(g, r, Theme.F(4), Theme.Panel);
                 Draw.Text(g, PageNames[i], f, i == Page ? Theme.Text : (hv ? Theme.Text : Theme.Text2), r.X + r.Width / 2, cy - sz.Height / 2, 1);
                 hits.Add(new KeyValuePair<RectangleF, Action>(r, () => SetPage(idx)));
                 x = r.Right + Theme.F(4);
@@ -103,8 +103,8 @@ namespace Vitals
             {
                 var cr = new RectangleF(rx - Theme.F(32), cy - Theme.F(16), Theme.F(32), Theme.F(32));
                 bool sel = Page == SettingsPage, hv = hover == hits.Count;
-                if (sel) Draw.FillRound(g, cr, Theme.F(8), Theme.Panel2);
-                else if (hv) Draw.FillRound(g, cr, Theme.F(8), Theme.Panel);
+                if (sel) Draw.FillRound(g, cr, Theme.F(4), Theme.Panel2);
+                else if (hv) Draw.FillRound(g, cr, Theme.F(4), Theme.Panel);
                 Draw.Icon(g, "cog", new RectangleF(cr.X + Theme.F(7), cr.Y + Theme.F(7), cr.Width - Theme.F(14), cr.Height - Theme.F(14)), sel || hv ? Theme.Text : Theme.Text2);
                 hits.Add(new KeyValuePair<RectangleF, Action>(cr, () => SetPage(SettingsPage)));
                 rx = cr.X - Theme.F(8);
@@ -142,7 +142,7 @@ namespace Vitals
                 var box = new RectangleF(rx - w - Theme.F(6), cy - Theme.F(14), w + Theme.F(6), Theme.F(28));
                 if (box.X > leftEnd)
                 {
-                    Draw.FillRound(g, box, Theme.F(8), Theme.Panel);
+                    Draw.FillRound(g, box, Theme.F(4), Theme.Panel);
                     float bx = box.X + Theme.F(3);
                     int max = MaxRange != null ? MaxRange() : int.MaxValue;
                     for (int i = 0; i < Ranges.Length; i++)
@@ -150,8 +150,8 @@ namespace Vitals
                         int sec = Ranges[i];
                         var cr = new RectangleF(bx, box.Y + Theme.F(3), ws[i], box.Height - Theme.F(6));
                         bool sel = sec == RangeSeconds, hv = hover == hits.Count, allowed = sec <= max;
-                        if (sel) Draw.FillRound(g, cr, Theme.F(6), Theme.Hover);
-                        else if (hv && allowed) Draw.FillRound(g, cr, Theme.F(6), Theme.A(Theme.Hover, 120));
+                        if (sel) Draw.FillRound(g, cr, Theme.F(3), Theme.Hover);
+                        else if (hv && allowed) Draw.FillRound(g, cr, Theme.F(3), Theme.A(Theme.Hover, 120));
                         var f = sel ? Theme.Bold(12.5f) : sf;
                         Draw.Text(g, RangeNames[i], f, sel ? Theme.Text : allowed ? Theme.Text2 : Theme.Text3, cr.X + cr.Width / 2, cy - Draw.Measure(g, RangeNames[i], f).Height / 2, 1);
                         if (allowed) hits.Add(new KeyValuePair<RectangleF, Action>(cr, () => { RangeSeconds = sec; Invalidate(); if (RangeChanged != null) RangeChanged(this, EventArgs.Empty); }));
@@ -172,7 +172,7 @@ namespace Vitals
             if (ur.X <= leftEnd) return;
             bool hv = hover == hits.Count;
             Draw.FillRound(g, ur, ur.Height / 2, hv ? Theme.Mix(Theme.Accent, Color.White, 0.12f) : Theme.Accent);
-            Draw.Text(g, u, Theme.Bold(12.5f), Color.White, ur.X + ur.Width / 2, cy - usz.Height / 2, 1);
+            Draw.Text(g, u, Theme.Bold(12.5f), Theme.OnAccent, ur.X + ur.Width / 2, cy - usz.Height / 2, 1);
             hits.Add(new KeyValuePair<RectangleF, Action>(ur, () => { if (clicked != null) clicked(this, EventArgs.Empty); }));
             rx = ur.X - Theme.F(10);
         }

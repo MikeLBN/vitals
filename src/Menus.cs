@@ -76,7 +76,7 @@ namespace Vitals
                 f.Text = title; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = f.MinimizeBox = false; f.ShowInTaskbar = false;
                 f.StartPosition = FormStartPosition.CenterParent; f.BackColor = Theme.Bg; f.ForeColor = Theme.Text; f.Font = Theme.Font(12.5f);
                 f.ClientSize = new System.Drawing.Size(Theme.S(380), Theme.S(140));
-                f.HandleCreated += delegate { Native.DarkTitleBar(f.Handle, 0x14100E); };
+                f.HandleCreated += delegate { Theme.TitleBar(f.Handle); };
                 var l = new Label { Text = label, AutoSize = true, Location = new System.Drawing.Point(Theme.S(18), Theme.S(16)), ForeColor = Theme.Text2, BackColor = Theme.Bg };
                 var box = new Field(label, false) { Location = new System.Drawing.Point(Theme.S(18), Theme.S(40)), Width = Theme.S(344) };
                 box.Text = initial ?? "";

@@ -33,6 +33,7 @@ namespace Vitals
         public bool procSteady = false;      // Processes: rows keep their places instead of following the sort
         public int scaleMode = 0;            // dashboard: 0 off, 1 scale to the window's width, 2 fit the whole window
         public int scaleCols = 0;            // the columns the layout keeps while scaled (taken from the window when turned on)
+        public int themeLevel = 1;           // colors: 0 near black, 1 dark gray, 2 medium gray, 3 light gray
         public bool minimizeToTray = false;  // minimized, the window goes to the notification area (sharing keeps running)
         public string lhmExe = "";           // where Libre Hardware Monitor was last seen running (for its update check)
 

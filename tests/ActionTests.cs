@@ -49,7 +49,7 @@ namespace Vitals
                 sv.ActionsOn = true;
                 Check(RawAction(18088, "127.0.0.1:18088", "act=volume&arg=40", V) == "200 " && done.Contains("volume=40"), "on, no password: the web page sets the volume");
                 Check(RawAction(18088, "192.168.1.20:18088", "act=media&arg=play", V, "Origin: http://192.168.1.20:18088") == "200 ", "from its own page by the PC's address");
-                Check(RawAction(18088, "mike-pc:18088", "act=media&arg=next", V, "Origin: http://mike-pc:18088", "Sec-Fetch-Site: same-origin") == "200 ", "and by the PC's name");
+                Check(RawAction(18088, "office-pc:18088", "act=media&arg=next", V, "Origin: http://office-pc:18088", "Sec-Fetch-Site: same-origin") == "200 ", "and by the PC's name");
                 Check(RawAction(18088, "127.0.0.1:18088", "act=power&arg=shutdown").StartsWith("403"), "refused without the header a page of another website can't send");
                 Check(RawAction(18088, "127.0.0.1:18088", "act=power&arg=shutdown", V, "Origin: https://some-site.example").StartsWith("403"), "refused from another website's page (Origin)");
                 Check(RawAction(18088, "127.0.0.1:18088", "act=power&arg=shutdown", V, "Sec-Fetch-Site: cross-site").StartsWith("403"), "refused when the browser says cross-site");
