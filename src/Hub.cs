@@ -29,7 +29,7 @@ namespace Vitals
         Extras extras;                                 // sound, power plans, latency, FPS (local windows)
         /// <summary>What the dashboard's controls choose from: this PC's, or what the other PC shares.</summary>
         public Controls Controls { get; private set; }
-        public volatile bool WantPing, WantFps, WantUsers;        // a tile shows them (set by the dashboard)
+        public volatile bool WantPing, WantFps, WantUsers, WantProcs;        // a tile shows them (set by the dashboard)
 
         /// <summary>Whether the main data source answers: Libre Hardware Monitor here, or the other PC.</summary>
         public bool SourceConnected { get { return IsRemote ? Remote.Connected : Cfg.lhmEnabled && Lhm.Connected; } }
@@ -47,7 +47,9 @@ namespace Vitals
         public readonly List<Sensor> Sensors = new List<Sensor>();
         readonly Dictionary<Role, List<Sensor>> candidates = new Dictionary<Role, List<Sensor>>();
         public readonly List<Sensor> Fans = new List<Sensor>(), Cores = new List<Sensor>(), StorageTemps = new List<Sensor>(), Drives = new List<Sensor>(), CoreClocks = new List<Sensor>();
-        public readonly List<string> StorageHw = new List<string>(), NicHw = new List<string>();   // LHM drive and network adapter ids
+        public readonly List<string> StorageHw = new List<string>(), NicHw = new List<string>();
+        public readonly List<Sensor> DiskEach = new List<Sensor>(), NetEach = new List<Sensor>();   // each disk's read, each adapter's download
+        public List<Proc> Procs { get; private set; }      // this PC's processes (or the other PC's), while the Top processes card is on   // LHM drive and network adapter ids
         public int Version { get; private set; }    // goes up when sensors are added
         public long Rounds { get; private set; }
 
@@ -188,6 +190,7 @@ namespace Vitals
                     var share = Share;
                     bool shared = share != null && share.Wanted;
                     extras.WantUsers = WantUsers || shared;
+                    extras.WantProcs = WantProcs;
                     try { extras.Collect(list, WantPing || shared, WantFps || shared); } catch (Exception ex) { App.LogQuiet(ex); }
                     string cj = extras.ControlsJson(ActionsAllowed);
                     ctl = Controls.Parse(cj);
@@ -208,7 +211,8 @@ namespace Vitals
                 var c = ui;
                 if (c != null && c.IsHandleCreated && !stopping)
                 {
-                    try { c.BeginInvoke(new Action(() => { RemoteProcs = procs; if (ctl != null) Controls = ctl; Apply(list, t); })); } catch { }
+                    var top = IsRemote ? procs : extras != null ? extras.ProcsSnapshot() : null;
+                    try { c.BeginInvoke(new Action(() => { RemoteProcs = procs; Procs = top; if (ctl != null) Controls = ctl; Apply(list, t); })); } catch { }
                 }
                 int wait = Math.Max(50, Cfg.intervalMs - (int)sw.ElapsedMilliseconds);
                 wake.WaitOne(wait);
@@ -330,6 +334,12 @@ namespace Vitals
             foreach (var s in Sensors)
                 if (s.Source == "lhm" && s.Kind == HardwareKind.Storage && s.Type == SensorType.Temperature && seenHw.Add(s.HardwareId)) StorageTemps.Add(s);
             foreach (var s in Sensors) if (s.Id.StartsWith("win:drive/") && s.Id.EndsWith("/used")) Drives.Add(s);
+            DiskEach.Clear(); NetEach.Clear();
+            foreach (var s in Sensors)
+            {
+                if (s.Id.StartsWith("win:disk/") && s.Id.EndsWith("/read") && s.Id.Split('/').Length == 3) DiskEach.Add(s);
+                if (s.Id.StartsWith("win:net/if/") && s.Id.EndsWith("/down")) NetEach.Add(s);
+            }
             StorageHw.Clear(); NicHw.Clear();
             foreach (var s in Sensors)
             {

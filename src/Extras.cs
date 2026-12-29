@@ -473,11 +473,21 @@ namespace Vitals
             }
             if (wantFps) Fps.Want();
             Fps.Collect(into);
-            if (WantUsers) ReadUsers(); else if (usersProcs != null) { usersProcs.Dispose(); usersProcs = null; users = new List<UserSession>(); }
+            if (WantUsers || WantProcs) ReadUsers(); else if (usersProcs != null) { usersProcs.Dispose(); usersProcs = null; users = new List<UserSession>(); }
         }
 
         // ---- who is signed in (only while a tile shows it or someone reads the shared data) ----
-        public volatile bool WantUsers;
+        public volatile bool WantUsers, WantProcs;
+
+        /// <summary>A copy of the process list, for the Top processes card (null while no tile wants it).</summary>
+        public List<Proc> ProcsSnapshot()
+        {
+            var p = usersProcs;
+            if (!WantProcs || p == null) return null;
+            var l = new List<Proc>();
+            foreach (var x in p.List) l.Add(new Proc { Pid = x.Pid, Name = x.Name, Cpu = x.Cpu, PrivateWs = x.PrivateWs, Session = x.Session });
+            return l;
+        }
         List<UserSession> users = new List<UserSession>();
         ProcSampler usersProcs;
         DateTime nextUsers = DateTime.MinValue;
@@ -488,6 +498,7 @@ namespace Vitals
             {
                 if (usersProcs == null) usersProcs = new ProcSampler();
                 usersProcs.Sample();            // CPU needs two samples: the first round counts it as 0
+                if (!WantUsers) return;
                 if (DateTime.UtcNow < nextUsers) { var u = new List<UserSession>(users); Sessions.Totals(u, usersProcs.List); users = u; return; }
                 nextUsers = DateTime.UtcNow.AddSeconds(2);
                 users = Sessions.Read(usersProcs.List);

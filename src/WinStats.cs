@@ -11,7 +11,7 @@ namespace Vitals
     sealed class WinCollector : IDisposable
     {
         Native.PdhQuery pdh;
-        IntPtr cpuTotal, cpuCores, cpuPerf, diskRead, diskWrite, diskIdle, netRecv, netSent, gpuEngine, gpuMem, procs, threads, thermal;
+        IntPtr cpuTotal, cpuCores, cpuPerf, diskRead, diskWrite, diskIdle, netRecv, netSent, gpuEngine, gpuMem, procs, threads, thermal, diskReadEach, diskWriteEach;
         bool primed;
         float baseMhz;
         public string CpuName = "Processor";
@@ -49,6 +49,8 @@ namespace Vitals
             diskRead = pdh.Add(@"\PhysicalDisk(_Total)\Disk Read Bytes/sec");
             diskWrite = pdh.Add(@"\PhysicalDisk(_Total)\Disk Write Bytes/sec");
             diskIdle = pdh.Add(@"\PhysicalDisk(_Total)\% Idle Time");
+            diskReadEach = pdh.Add(@"\PhysicalDisk(*)\Disk Read Bytes/sec");
+            diskWriteEach = pdh.Add(@"\PhysicalDisk(*)\Disk Write Bytes/sec");
             netRecv = pdh.Add(@"\Network Interface(*)\Bytes Received/sec");
             netSent = pdh.Add(@"\Network Interface(*)\Bytes Sent/sec");
             gpuEngine = pdh.Add(@"\GPU Engine(*)\Utilization Percentage");
@@ -99,6 +101,12 @@ namespace Vitals
                 if (!double.IsNaN(rd)) into.Add(R("disk/read", "Read speed", DISK, diskHw, HardwareKind.Storage, SensorType.Throughput, rd));
                 if (!double.IsNaN(wr)) into.Add(R("disk/write", "Write speed", DISK, diskHw, HardwareKind.Storage, SensorType.Throughput, wr));
                 if (!double.IsNaN(idle)) into.Add(R("disk/active", "Active time", DISK, diskHw, HardwareKind.Storage, SensorType.Load, Math.Max(0, Math.Min(100, 100 - idle))));
+
+                // each drive and adapter on its own too, so a chart can show only some of them
+                Each(into, diskReadEach, "read", "Read speed", true);
+                Each(into, diskWriteEach, "write", "Write speed", true);
+                Each(into, netRecv, "down", "Download", false);
+                Each(into, netSent, "up", "Upload", false);
 
                 double down = SumNet(netRecv), up = SumNet(netSent);
                 if (!double.IsNaN(down)) into.Add(R("net/down", "Download", NET, netHw, HardwareKind.Network, SensorType.Throughput, down));
@@ -207,6 +215,34 @@ namespace Vitals
         }
 
         static readonly string[] VirtualNics = { "vethernet", "hyper-v", "loopback", "isatap", "teredo", "wan miniport", "kernel debug", "6to4", "pseudo" };
+
+        readonly List<KeyValuePair<string, double>> each = new List<KeyValuePair<string, double>>();
+
+        /// <summary>One reading per physical disk ("0 C: D:" → win:disk/0/read) or real network adapter (win:net/if/name/down).</summary>
+        void Each(List<Reading> into, IntPtr counter, string what, string name, bool disk)
+        {
+            pdh.Values(counter, each);
+            foreach (var kv in each)
+            {
+                string inst = kv.Key;
+                if (inst.Contains("_Total")) continue;
+                if (disk)
+                {
+                    int sp = inst.IndexOf(' ');
+                    string n = sp > 0 ? inst.Substring(0, sp) : inst, letters = sp > 0 ? inst.Substring(sp + 1).Trim() : "";
+                    into.Add(R("disk/" + n + "/" + what, name, "win/disk/" + n, "Windows · Disk " + n + (letters.Length > 0 ? " (" + letters + ")" : ""), HardwareKind.Storage, SensorType.Throughput, kv.Value));
+                }
+                else
+                {
+                    string low = inst.ToLowerInvariant(); bool skip = false;
+                    foreach (var v in VirtualNics) if (low.Contains(v)) { skip = true; break; }
+                    if (skip) continue;
+                    var sb = new System.Text.StringBuilder();
+                    foreach (char c in inst) sb.Append(char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-');
+                    into.Add(R("net/if/" + sb + "/" + what, name, "win/net/" + sb, "Windows · " + inst, HardwareKind.Network, SensorType.Throughput, kv.Value));
+                }
+            }
+        }
 
         double SumNet(IntPtr counter)
         {

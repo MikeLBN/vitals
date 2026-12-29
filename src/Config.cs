@@ -33,6 +33,7 @@ namespace Vitals
         public bool procSteady = false;      // Processes: rows keep their places instead of following the sort
         public int scaleMode = 0;            // dashboard: 0 off, 1 scale to the window's width, 2 fit the whole window
         public int scaleCols = 0;            // the columns the layout keeps while scaled (taken from the window when turned on)
+        public List<string> cardOpts = new List<string>();     // each placed tile's own settings: "tileKey|name|…", "tileKey|hide|id", "tileKey|sort|mem"
         public int themeLevel = 1;           // colors: 0 near black, 1 dark gray, 2 medium gray, 3 light gray
         public bool minimizeToTray = false;  // minimized, the window goes to the notification area (sharing keeps running)
         public string lhmExe = "";           // where Libre Hardware Monitor was last seen running (for its update check)
@@ -126,6 +127,7 @@ namespace Vitals
                 c.scaleCols = Clamp((int)Json.Num(d, "scaleCols", 0), 0, 40);
                 c.minimizeToTray = Json.Bool(d, "minimizeToTray", false);
                 c.themeLevel = Clamp((int)Json.Num(d, "themeLevel", 1), 0, 3);
+                c.cardOpts = Strings(d, "cardOpts");
             }
             catch { }
             return c;
@@ -146,7 +148,45 @@ namespace Vitals
         };
 
         /// <summary>Back to the default tiles: pinned sensors and groups go too.</summary>
-        public void ResetLayout() { tiles.Clear(); groups.Clear(); }
+        public void ResetLayout() { tiles.Clear(); groups.Clear(); cardOpts.Clear(); }
+
+        // ---- each placed tile's own settings; a second copy of a tile has its own key: "card:drives#2" ----
+        public static string BaseOf(string key) { int i = key.IndexOf('#'); return i > 0 ? key.Substring(0, i) : key; }
+        public bool HasBase(string baseKey) { foreach (var e in Layout) if (BaseOf(KeyOf(e)) == baseKey) return true; return false; }
+        /// <summary>The key for one more copy of a tile: the plain key if none is placed, else key#2, key#3 …</summary>
+        public string NewCopyKey(string baseKey)
+        {
+            if (IndexOf(baseKey) < 0) return baseKey;
+            for (int n = 2; ; n++) if (IndexOf(baseKey + "#" + n) < 0) return baseKey + "#" + n;
+        }
+        public string Opt(string key, string opt)
+        {
+            string p = key + "|" + opt + "|";
+            foreach (var o in cardOpts) if (o.StartsWith(p, StringComparison.Ordinal)) return o.Substring(p.Length);
+            return null;
+        }
+        public void SetOpt(string key, string opt, string value)
+        {
+            string p = key + "|" + opt + "|";
+            cardOpts.RemoveAll(o => o.StartsWith(p, StringComparison.Ordinal));
+            if (!string.IsNullOrEmpty(value)) cardOpts.Add(p + value);
+        }
+        /// <summary>The ids a tile's settings leave out.</summary>
+        public List<string> HiddenOf(string key)
+        {
+            var l = new List<string>(); string p = key + "|hide|";
+            foreach (var o in cardOpts) if (o.StartsWith(p)) l.Add(o.Substring(p.Length));
+            return l;
+        }
+
+        public bool IsHidden(string key, string id) { return cardOpts.Contains(key + "|hide|" + id); }
+        public void SetHidden(string key, string id, bool hide)
+        {
+            string e = key + "|hide|" + id;
+            cardOpts.Remove(e);
+            if (hide) cardOpts.Add(e);
+        }
+        public void DropOpts(string key) { string p = key + "|"; cardOpts.RemoveAll(o => o.StartsWith(p, StringComparison.Ordinal)); }
 
         /// <summary>The dashboard layout (tiles and groups) as a file of its own.</summary>
         public string LayoutJson()
@@ -155,6 +195,7 @@ namespace Vitals
             d["vitalsLayout"] = 1.0;
             d["tiles"] = new List<object>(Layout.ToArray());
             d["groups"] = new List<object>(groups.ToArray());
+            d["cardOpts"] = new List<object>(cardOpts.ToArray());
             return Json.Write(d);
         }
 
@@ -173,6 +214,7 @@ namespace Vitals
             var g = Strings(d, "groups");
             g.RemoveAll(e => GroupId(e).Length == 0);
             tiles = t; groups = g;
+            cardOpts = Strings(d, "cardOpts");
             return null;
         }
 
@@ -250,6 +292,7 @@ namespace Vitals
                 d["chartFill"] = chartFill; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
                 d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck; d["lhmExe"] = lhmExe; d["procSteady"] = procSteady; d["scaleMode"] = (double)scaleMode; d["scaleCols"] = (double)scaleCols; d["minimizeToTray"] = minimizeToTray; d["themeLevel"] = (double)themeLevel;
+                d["cardOpts"] = new List<object>(cardOpts.ToArray());
                 d["shareActions"] = shareActions; d["shareKey"] = shareKey; d["remoteKey"] = remoteKey;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 string tmp = path + ".tmp";

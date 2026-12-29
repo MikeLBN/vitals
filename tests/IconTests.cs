@@ -34,6 +34,67 @@ namespace Vitals
             Check(lost.Count == 0, "every setting is saved and loaded" + (lost.Count > 0 ? "; lost: " + string.Join(", ", lost.ToArray()) : " (" + fields.Length + " of them, color level included)"));
         }
 
+        /// <summary>Two drives as readings: C: on disk 0 and D: on disk 1, with each disk's speed.</summary>
+        static System.Collections.Generic.List<Reading> TwoDrives(double t)
+        {
+            var l = new System.Collections.Generic.List<Reading>();
+            l.Add(W("drive/C/used", "Used space", "win/drive/C", "Windows · Drive C: (Windows)", HardwareKind.Storage, SensorType.Load, 71.2));
+            l.Add(W("drive/C/free", "Free", "win/drive/C", "Windows · Drive C: (Windows)", HardwareKind.Storage, SensorType.Bytes, 286e9));
+            l.Add(W("drive/C/total", "Size", "win/drive/C", "Windows · Drive C: (Windows)", HardwareKind.Storage, SensorType.Bytes, 1000e9));
+            l.Add(W("drive/D/used", "Used space", "win/drive/D", "Windows · Drive D: (Games)", HardwareKind.Storage, SensorType.Load, 93.4));
+            l.Add(W("drive/D/free", "Free", "win/drive/D", "Windows · Drive D: (Games)", HardwareKind.Storage, SensorType.Bytes, 132e9));
+            l.Add(W("drive/D/total", "Size", "win/drive/D", "Windows · Drive D: (Games)", HardwareKind.Storage, SensorType.Bytes, 2000e9));
+            double a = Math.Abs(Math.Sin(t / 9)), b = Math.Abs(Math.Cos(t / 13));
+            l.Add(W("disk/0/read", "Read speed", "win/disk/0", "Windows · Disk 0 (C:)", HardwareKind.Storage, SensorType.Throughput, 80e6 * a * a));
+            l.Add(W("disk/0/write", "Write speed", "win/disk/0", "Windows · Disk 0 (C:)", HardwareKind.Storage, SensorType.Throughput, 30e6 * b));
+            l.Add(W("disk/1/read", "Read speed", "win/disk/1", "Windows · Disk 1 (D:)", HardwareKind.Storage, SensorType.Throughput, 200e6 * b * b));
+            l.Add(W("disk/1/write", "Write speed", "win/disk/1", "Windows · Disk 1 (D:)", HardwareKind.Storage, SensorType.Throughput, 5e6 * a));
+            l.Add(W("disk/read", "Read speed", "win/disk", "Windows · Disks", HardwareKind.Storage, SensorType.Throughput, 80e6 * a * a + 200e6 * b * b));
+            l.Add(W("disk/write", "Write speed", "win/disk", "Windows · Disks", HardwareKind.Storage, SensorType.Throughput, 30e6 * b + 5e6 * a));
+            return l;
+        }
+
+        static System.Collections.Generic.List<Proc> SomeProcs()
+        {
+            return new System.Collections.Generic.List<Proc> {
+                new Proc { Pid = 10, Name = "browser", Cpu = 6.5f, PrivateWs = 420L << 20 }, new Proc { Pid = 11, Name = "browser", Cpu = 3f, PrivateWs = 380L << 20 },
+                new Proc { Pid = 12, Name = "browser", Cpu = 1.2f, PrivateWs = 210L << 20 }, new Proc { Pid = 20, Name = "game", Cpu = 21.4f, PrivateWs = 3100L << 20 },
+                new Proc { Pid = 30, Name = "music", Cpu = 0.8f, PrivateWs = 160L << 20 }, new Proc { Pid = 40, Name = "editor", Cpu = 2.1f, PrivateWs = 640L << 20 },
+                new Proc { Pid = 50, Name = "backup", Cpu = 4.4f, PrivateWs = 90L << 20 }, new Proc { Pid = 60, Name = "explorer", Cpu = 0.4f, PrivateWs = 120L << 20 },
+                new Proc { Pid = 70, Name = "chat", Cpu = 0.9f, PrivateWs = 330L << 20 }, new Proc { Pid = 80, Name = "antivirus", Cpu = 1.6f, PrivateWs = 280L << 20 } };
+        }
+
+        /// <summary>Each tile's own settings, the same card several times, and Top processes.</summary>
+        static void CardTests()
+        {
+            var cfg = new Config { autoUpdateCheck = false };
+            var hub = new Hub(cfg);
+            for (int i = 0; i < 5; i++) hub.Apply(TwoDrives(i), i);
+            var d = new Dashboard(hub); d.Width = 1440; d.Height = 900; d.CreateControl();
+            Check(hub.DiskEach.Count == 2, "each disk's own read speed is a reading: " + hub.DiskEach.Count);
+            d.AddForTest("card:drives"); d.AddForTest("card:drives");
+            Check(cfg.IndexOf("card:drives") >= 0 && cfg.IndexOf("card:drives#2") >= 0, "Add tile offers a placed card again, as a second copy");
+            Check(d.ShowsForTest("card:drives") && d.ShowsForTest("card:drives#2"), "both copies show");
+            var inst = d.InstancesOf("card:drives", "card:drives");
+            Check(inst.Count == 2 && inst[0].Value.StartsWith("C:"), "its settings list the drives: " + string.Join(", ", inst.ConvertAll(x => x.Value).ToArray()));
+            cfg.SetHidden("card:drives", "win:drive/D/used", true);
+            cfg.SetHidden("card:drives#2", "win:drive/C/used", true);
+            cfg.SetOpt("card:drives#2", "name", "Games");
+            Check(cfg.IsHidden("card:drives", "win:drive/D/used") && !cfg.IsHidden("card:drives#2", "win:drive/D/used"), "each copy leaves out its own drive");
+            using (var b = new Bitmap(1440, 900)) d.DrawToBitmap(b, new Rectangle(0, 0, 1440, 900));
+            Check(d.ShowsForTest("card:drives") && d.ShowsForTest("card:drives#2"), "and still shows (each reading once doesn't blank a copy)");
+            var c2 = new Config(); c2.ApplyLayoutJson(cfg.LayoutJson());
+            Check(c2.IsHidden("card:drives#2", "win:drive/C/used") && c2.Opt("card:drives#2", "name") == "Games" && c2.IndexOf("card:drives#2") >= 0, "copies and their settings go with an exported layout");
+            Check(d.InstancesOf("chart:disk", "chart:disk").Exists(x => x.Key == "inst:win/disk/1"), "the Disks chart can show some disks only");
+            Check(d.AddableForTest("card:top"), "Add tile > Cards offers Top processes before anything was read");
+            typeof(Hub).GetProperty("Procs").SetValue(hub, SomeProcs(), null);
+            var top = Dashboard.TopForTest(hub, false);
+            Check(top[0].Key == "game" && top[1].Key == "browser" && top[1].Value[2] == 3, "Top processes groups same names, busiest first");
+            Check(Dashboard.TopForTest(hub, true)[0].Key == "game" && Math.Abs(top[1].Value[0] - 10.7) < 0.01, "and orders by memory when set");
+            cfg.ResetLayout();
+            Check(cfg.cardOpts.Count == 0 && cfg.IndexOf("card:drives#2") < 0, "Reset layout clears the copies and their settings");
+        }
+
         static void UserTileTests()
         {
             // on this PC: Add tile offers Users before any session was read, and once added the tile shows and fills

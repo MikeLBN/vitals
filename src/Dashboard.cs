@@ -12,6 +12,7 @@ namespace Vitals
     sealed partial class Dashboard : Canvas
     {
         readonly Hub hub;
+        public Hub Hub { get { return hub; } }
         public int RangeSeconds = 300;
         public event Action<Sensor> SensorClicked;
         public event EventHandler SetupClicked, LayoutChanged;
@@ -20,7 +21,7 @@ namespace Vitals
 
         abstract class Tile
         {
-            public string Key, Title;
+            public string Key, Title, Base;     // Base: the kind without a copy's "#2"
             public char Size = 's';
             public RectangleF R;           // where the layout puts it
             public RectangleF D;           // where it's drawn now: slides toward R
@@ -46,13 +47,14 @@ namespace Vitals
         void Census()
         {
             mainOf.Clear(); lineIds.Clear(); keys.Clear();
-            hub.WantUsers = hub.Cfg.IndexOf("card:users") >= 0;
-            hub.WantPing = hub.Cfg.IndexOf("chart:ping") >= 0;      // latency and FPS are measured only while a tile shows them
-            hub.WantFps = hub.Cfg.IndexOf("ctl:fps") >= 0;
+            hub.WantUsers = hub.Cfg.HasBase("card:users");
+            hub.WantProcs = hub.Cfg.HasBase("card:top");
+            hub.WantPing = hub.Cfg.HasBase("chart:ping");      // latency and FPS are measured only while a tile shows them
+            hub.WantFps = hub.Cfg.HasBase("ctl:fps");
             foreach (var t in tiles)
             {
                 if (!t.Available(hub)) continue;
-                keys.Add(t.Key);
+                keys.Add(t.Base);
                 var m = t.Main(hub);
                 if (m != null && !mainOf.ContainsKey(m.Id)) mainOf[m.Id] = t;
                 var l = t.Lines(hub);
@@ -61,7 +63,14 @@ namespace Vitals
         }
 
         /// <summary>Another tile shows this reading as its big number.</summary>
-        bool MainElsewhere(Sensor s, Tile self) { Tile t; return s != null && mainOf.TryGetValue(s.Id, out t) && t != self; }
+        bool MainElsewhere(Sensor s, Tile self) { Tile t; return s != null && mainOf.TryGetValue(s.Id, out t) && t != self && (self == null || t.Base != self.Base); }
+
+        // ---- the tile being painted, for its own settings: hidden instances and its name ----
+        [ThreadStatic] static Tile cur;
+        [ThreadStatic] static Config curCfg;
+        static bool Off(string id) { return cur != null && curCfg != null && curCfg.IsHidden(cur.Key, id); }
+        static List<Sensor> Vis(List<Sensor> l) { return l.FindAll(x => !Off(x.Id)); }
+        static List<string> VisIds(List<string> l) { return l.FindAll(x => !Off(x)); }
         /// <summary>A chart tile draws this reading with its value (and no tile shows it as its big number).</summary>
         bool OnChart(Sensor s) { return s != null && lineIds.Contains(s.Id) && !mainOf.ContainsKey(s.Id); }
         bool Has(string key) { return keys.Contains(key); }
@@ -177,7 +186,7 @@ namespace Vitals
 
         Tile Make(string entry)
         {
-            string key = Config.KeyOf(entry);
+            string full = Config.KeyOf(entry), key = Config.BaseOf(full);
             Tile t = null;
             if (key.StartsWith("gauge:"))
             {
@@ -189,7 +198,7 @@ namespace Vitals
             else if (key.StartsWith("sensor:")) t = new SensorTile(key.Substring(7));
             else if (key.StartsWith("ctl:")) t = ControlTile.Make(key.Substring(4));
             if (t == null) return null;
-            t.Key = key;
+            t.Key = full; t.Base = key;
             char sz = Config.SizeOf(entry);
             t.Size = sz == 'e' ? 'x' : "swbx".IndexOf(sz) >= 0 ? sz : 's';
             return t;
@@ -200,7 +209,7 @@ namespace Vitals
         {
             new[] { "Gauges", "gauge:CpuLoad", "gauge:CpuTemp", "gauge:CpuClock", "gauge:CpuPower", "gauge:GpuLoad", "gauge:GpuTemp", "gauge:GpuPower", "gauge:GpuMemLoad", "gauge:MemLoad", "gauge:DiskActive", "gauge:Battery" },
             new[] { "Charts", "chart:cpu", "chart:gpu", "chart:net", "chart:disk", "chart:mem", "chart:power", "chart:clocks", "chart:ping" },
-            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system", "card:users" },
+            new[] { "Cards", "card:threads", "card:coreclocks", "card:fans", "card:drives", "card:health", "card:nics", "card:memory", "card:battery", "card:system", "card:users", "card:top" },
             new[] { "Controls", "ctl:sound", "ctl:pc", "ctl:fps" }
         };
 
@@ -972,7 +981,8 @@ namespace Vitals
                     it.Checked = sc == t.S;
                 }
                 Menus.Item(mv, "New group…", () => NewGroupFor(t));
-                Menus.Item(m, "Remove tile", () => { if (t.Index < l.Count) Save(new Dictionary<Tile, Point>(), null, null, 's', t); });
+                Menus.Item(m, "Settings…", () => { CardSettings.Show(FindForm(), this, t.Key, t.Base, t.Title); });
+                Menus.Item(m, "Remove tile", () => { if (t.Index < l.Count) { hub.Cfg.DropOpts(t.Key); Save(new Dictionary<Tile, Point>(), null, null, 's', t); } });
                 var s = t.Target(hub);
                 if (s != null) Menus.Item(m, "Open in Sensors", () => { if (SensorClicked != null) SensorClicked(s); });
                 m.Items.Add(new ToolStripSeparator());
@@ -985,7 +995,6 @@ namespace Vitals
                 for (int i = 1; i < group.Length; i++)
                 {
                     string key = group[i];
-                    if (hub.Cfg.IndexOf(key) >= 0) continue;
                     var tile = Make(key + "|s");
                     if (tile == null) continue;
                     bool has = tile.Available(hub);
@@ -1016,6 +1025,45 @@ namespace Vitals
             Menus.Item(m, "New group…", () => NewGroupFor(null));
             m.Show(this, at);
         }
+
+        /// <summary>What a tile's settings can leave out: (id, label, ticked). Empty when it shows one reading.</summary>
+        public List<KeyValuePair<string, string>> InstancesOf(string key, string baseKey)
+        {
+            var l = new List<KeyValuePair<string, string>>();
+            Action<List<Sensor>, Func<Sensor, string>> sens = (list, name) => { foreach (var x in list) l.Add(new KeyValuePair<string, string>(x.Id, name(x))); };
+            Func<string, string> hwName = id => { foreach (var x in hub.Sensors) if (x.HardwareId == id) return x.HardwareName; return id; };
+            switch (baseKey)
+            {
+                case "card:drives": sens(hub.Drives, x => x.HardwareName.Replace("Windows · Drive ", "")); break;
+                case "card:fans": sens(hub.Fans, x => x.Name); break;
+                case "card:threads": sens(hub.Cores, x => x.Name); break;
+                case "card:coreclocks": sens(hub.CoreClocks, x => x.Name); break;
+                case "card:health": foreach (var h in hub.StorageHw) l.Add(new KeyValuePair<string, string>(h, hwName(h))); break;
+                case "card:nics": foreach (var h in hub.NicHw) l.Add(new KeyValuePair<string, string>(h, hwName(h))); break;
+                case "card:users":
+                    if (hub.Controls != null) foreach (var u in hub.Controls.Sessions)
+                        { string id = "user:" + u.User; if (!l.Exists(x => x.Key == id)) l.Add(new KeyValuePair<string, string>(id, u.User)); }
+                    break;
+                case "card:top":
+                    var top = CardTile.TopGroups(hub, key, false);
+                    for (int i = 0; i < top.Count && i < 40; i++) l.Add(new KeyValuePair<string, string>("proc:" + top[i].Key, top[i].Key));
+                    foreach (var o in hub.Cfg.HiddenOf(key)) if (o.StartsWith("proc:") && !l.Exists(x => x.Key == o)) l.Add(new KeyValuePair<string, string>(o, o.Substring(5)));
+                    break;
+                default:
+                    if (baseKey.StartsWith("chart:"))
+                    {
+                        var each = ChartTile.Each(hub, baseKey);
+                        if (each != null && each.Count > 1) foreach (var x in each) l.Add(new KeyValuePair<string, string>("inst:" + x.HardwareId, ChartTile.Short(x)));
+                        var t = Make(baseKey + "|s") as ChartTile;
+                        if (t != null) { var names = t.LineNames(hub); if (names.Count > 1) foreach (var n in names) l.Add(new KeyValuePair<string, string>("line:" + n, n + " line")); }
+                    }
+                    break;
+            }
+            return l;
+        }
+
+        /// <summary>A tile's own settings changed: draw it again and save.</summary>
+        public void OptsChanged() { Invalidate(); if (LayoutChanged != null) LayoutChanged(this, EventArgs.Empty); }
 
         void Changed()
         {
@@ -1130,8 +1178,12 @@ namespace Vitals
             bool hv = t == hover || t == open;
             Draw.Card(g, r, hv ? Theme.Mix(Theme.Panel, Theme.Hover, 0.3f) : Theme.Panel);
             using (var p = Theme.Round(r, Theme.F(8))) g.SetClip(p, CombineMode.Intersect);
+            var keepCur = cur; var keepCfg = curCfg; string keepTitle = t.Title;
+            cur = t; curCfg = hub.Cfg;
+            string nm = hub.Cfg.Opt(t.Key, "name");
+            if (nm != null) t.Title = nm;
             try { t.Paint(g, this, r, opened); }
-            finally { g.Restore(st); }
+            finally { g.Restore(st); cur = keepCur; curCfg = keepCfg; t.Title = keepTitle; }
             if (hv)
                 using (var p = Theme.Round(r, Theme.F(8))) using (var pen = new Pen(t == open ? Theme.A(Theme.Accent, (int)(60 + 80 * openT)) : Theme.A(Theme.Text, 30), Theme.F(1))) g.DrawPath(pen, p);
         }
@@ -1191,6 +1243,20 @@ namespace Vitals
 
         // ---- shared helpers ----
 
+        /// <summary>The usual title of a tile kind, for its icon when a copy shows another name.</summary>
+        static string BaseTitle(string baseKey)
+        {
+            switch (baseKey)
+            {
+                case "chart:disk": case "card:drives": return "Disks";
+                case "card:health": return "Drive health";
+                case "chart:net": case "card:nics": return "Network";
+                case "card:top": return "Top processes";
+                case "card:users": return "Users";
+                default: return null;
+            }
+        }
+
         /// <summary>A tile's Fluent icon and its category color, by its title.</summary>
         static bool TitleIcon(string title, out string icon, out Color c)
         {
@@ -1202,6 +1268,7 @@ namespace Vitals
                 case "Graphics": case "FPS": icon = "gpu"; c = Theme.Gpu; break;
                 case "Memory": case "Memory details": icon = "memory"; c = Theme.Mem; break;
                 case "Disks": case "Drives": icon = "disk"; c = Theme.DiskRead; break;
+                case "Top processes": icon = "tiles"; c = Theme.Cpu; break;
                 case "Drive health": icon = "health"; c = Theme.DiskRead; break;
                 case "Network": case "Network adapters": icon = "network"; c = Theme.NetDown; break;
                 case "Latency": icon = "globe"; c = Theme.NetDown; break;
@@ -1219,12 +1286,15 @@ namespace Vitals
         {
             string icon; Color ic;
             float x = r.X + Theme.F(14);
+            if (iconKey == null && cur != null && !TitleIcon(title, out icon, out ic)) iconKey = BaseTitle(cur.Base);
             if (TitleIcon(iconKey ?? title, out icon, out ic) && r.Width >= Theme.F(150))
             {
                 Icons.Draw(g, icon, new RectangleF(x, r.Y + Theme.F(12), Theme.F(16), Theme.F(16)), ic);
                 x += Theme.F(23);
             }
             var f = Theme.Bold(13.5f);
+            string own = cur != null && curCfg != null ? curCfg.Opt(cur.Key, "name") : null;
+            if (own != null) title = own;
             float max = r.Right - Theme.F(14) - x - (right == null ? 0 : Draw.Measure(g, right, Theme.Font(12)).Width + Theme.F(8));
             Draw.TextFit(g, title, f, Theme.Text, x, r.Y + Theme.F(11), max, 0);
             if (!string.IsNullOrEmpty(right)) Draw.Text(g, right, Theme.Font(12), Theme.Text3, r.Right - Theme.F(14), r.Y + Theme.F(13), 2);
@@ -1596,10 +1666,56 @@ namespace Vitals
             public override Sensor Target(Hub h) { var l = series(h); return l.Count > 0 ? l[0].S : null; }
             public override List<Series> Lines(Hub h) { return series(h); }
 
+            /// <summary>The disks or adapters a Disks or Network chart can show one by one, as (id, name).</summary>
+            public static List<Sensor> Each(Hub hub, string baseKey) { return baseKey == "chart:disk" ? hub.DiskEach : baseKey == "chart:net" ? hub.NetEach : null; }
+            public static string Short(Sensor s) { return s.HardwareName.Replace("Windows · ", ""); }
+
+            /// <summary>The lines this copy shows, after its own settings: some disks or adapters only, some lines left out.</summary>
+            public List<Series> Shown(Hub hub, out string only)
+            {
+                only = null;
+                var list = series(hub);
+                var c = curCfg; string key = cur != null ? cur.Key : Key;
+                if (c == null) return list;
+                var each = Each(hub, Base);
+                if (each != null && each.Exists(x => c.IsHidden(key, "inst:" + x.HardwareId)))
+                {
+                    bool disk = Base == "chart:disk";
+                    var vis = each.FindAll(x => !c.IsHidden(key, "inst:" + x.HardwareId));
+                    if (vis.Count == 1)
+                    {
+                        only = Short(vis[0]);
+                        int o = only.IndexOf('('), e = only.LastIndexOf(')');
+                        if (disk && o > 0 && e > o) only = "Disk " + only.Substring(o + 1, e - o - 1);    // "Disk C:", room for the legend
+                    }
+                    list = new List<Series>();
+                    foreach (var x in vis)
+                    {
+                        string nm = vis.Count == 1 ? "" : Short(x) + " ";
+                        var other = hub.Get(x.Id.Substring(0, x.Id.LastIndexOf('/')) + (disk ? "/write" : "/up"));
+                        Add(list, x, disk ? Theme.DiskRead : Theme.NetDown, 0, nm + (disk ? "Read" : "Download"));
+                        Add(list, other, disk ? Theme.DiskWrite : Theme.NetUp, 0, nm + (disk ? "Write" : "Upload"));
+                    }
+                }
+                return list.FindAll(se => !c.IsHidden(key, "line:" + Plain(se.Label)));
+            }
+            static string Plain(string label) { int i = label.LastIndexOf(' '); return i > 0 && (label.EndsWith(" Read") || label.EndsWith(" Write") || label.EndsWith(" Download") || label.EndsWith(" Upload")) ? label.Substring(i + 1) : label; }
+            /// <summary>The line names its settings can leave out.</summary>
+            public List<string> LineNames(Hub hub) { var l = new List<string>(); foreach (var se in series(hub)) l.Add(se.Label); return l; }
+
             public override void Paint(Graphics g, Dashboard d, RectangleF r, bool opened)
             {
                 var hub = d.hub;
-                var list = series(hub);
+                string only;
+                var list = Shown(hub, out only);
+                string keepTitle = Title;
+                if (only != null && hub.Cfg.Opt(Key, "name") == null) Title = only;     // one drive or adapter: its name
+                try { PaintLines(g, d, r, opened, list); } finally { Title = keepTitle; }
+            }
+
+            void PaintLines(Graphics g, Dashboard d, RectangleF r, bool opened, List<Series> list)
+            {
+                var hub = d.hub;
                 if (list.Count == 0) { TileTitle(g, r, Title, null); return; }
                 foreach (var se in list) se.Fill = hub.Cfg.chartFill;
                 bool small = r.Width < Theme.F(230);
@@ -1722,6 +1838,7 @@ namespace Vitals
                     case "battery": return new CardTile(k, "Battery");
                     case "system": return new CardTile(k, "System");
                     case "users": return new CardTile(k, "Users");
+                    case "top": return new CardTile(k, "Top processes");
                 }
                 return null;
             }
@@ -1739,6 +1856,7 @@ namespace Vitals
                     case "memory": return h.Pick(Role.MemUsed) != null || h.Pick(Role.MemLoad) != null;
                     case "battery": return h.Pick(Role.Battery) != null;
                     case "users": return !h.IsRemote || (h.Controls != null && h.Controls.HasSessions);    // read once the tile is there
+                    case "top": return !h.IsRemote || h.RemoteProcs != null;
                     default: return true;
                 }
             }
@@ -1761,8 +1879,8 @@ namespace Vitals
                 if (r.Width < Theme.F(230)) { Small(g, d, r); return; }
                 switch (kind)
                 {
-                    case "threads": Bars(g, d, r, "Processor threads", d.hub.Cores, SensorType.Load); break;
-                    case "coreclocks": Bars(g, d, r, "Core clocks", d.hub.CoreClocks, SensorType.Clock); break;
+                    case "threads": Bars(g, d, r, "Processor threads", Vis(d.hub.Cores), SensorType.Load); break;
+                    case "coreclocks": Bars(g, d, r, "Core clocks", Vis(d.hub.CoreClocks), SensorType.Clock); break;
                     case "fans": Fans(g, d, r); break;
                     case "drives": Drives(g, d, r); break;
                     case "health": Health(g, d, r); break;
@@ -1770,14 +1888,51 @@ namespace Vitals
                     case "memory": Memory(g, d, r); break;
                     case "battery": Battery(g, d, r); break;
                     case "users": Users(g, d, r); break;
+                    case "top": Top(g, d, r); break;
                     default: SystemCard(g, d, r); break;
+                }
+            }
+
+            /// <summary>The busiest processes, same names together, by CPU or memory (the card's own setting).</summary>
+            public static List<KeyValuePair<string, double[]>> TopGroups(Hub hub, string key, bool byMem)
+            {
+                var g = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
+                var procs = hub.Procs;
+                if (procs != null)
+                    foreach (var p in procs)
+                    {
+                        if (string.IsNullOrEmpty(p.Name) || p.Pid == 0 || p.Name == "Idle" || p.Name == "System Idle Process") continue;
+                        double[] v; if (!g.TryGetValue(p.Name, out v)) g[p.Name] = v = new double[3];
+                        if (!float.IsNaN(p.Cpu)) v[0] += p.Cpu; v[1] += p.PrivateWs; v[2]++;
+                    }
+                var l = new List<KeyValuePair<string, double[]>>(g);
+                l.Sort((a, b) => b.Value[byMem ? 1 : 0].CompareTo(a.Value[byMem ? 1 : 0]));
+                return l;
+            }
+
+            static void Top(Graphics g, Dashboard d, RectangleF R)
+            {
+                bool byMem = curCfg != null && cur != null && curCfg.Opt(cur.Key, "sort") == "mem";
+                var list = TopGroups(d.hub, cur != null ? cur.Key : "", byMem).FindAll(kv => !Off("proc:" + kv.Key));
+                TileTitle(g, R, "Top processes", byMem ? "by memory" : "by CPU");
+                float y = R.Y + Theme.F(42), rowH = Theme.F(24), right = R.Right - Theme.F(14), numW = Theme.F(64);
+                var nf = Theme.Font(12.5f); var vf = Theme.Font(12.5f);
+                if (list.Count == 0) { Draw.Text(g, "–", nf, Theme.Text3, R.X + Theme.F(14), y, 0); return; }
+                foreach (var kv in list)
+                {
+                    if (y + rowH > R.Bottom - Theme.F(4)) break;
+                    string name = kv.Key + (kv.Value[2] > 1 ? "  ×" + kv.Value[2] : "");
+                    Draw.TextFit(g, name, nf, Theme.Text, R.X + Theme.F(14), y, right - numW * 2 - R.X - Theme.F(18), 0);
+                    Draw.Text(g, Units.Format(SensorType.Load, (float)kv.Value[0]), vf, byMem ? Theme.Text2 : Theme.Text, right - numW, y, 2);
+                    Draw.Text(g, Units.Format(SensorType.Bytes, (float)kv.Value[1]), vf, byMem ? Theme.Text : Theme.Text2, right, y, 2);
+                    y += rowH;
                 }
             }
 
             /// <summary>Who is signed in: one row each, at the PC or remote, active, idle or disconnected, and what their processes use.</summary>
             static void Users(Graphics g, Dashboard d, RectangleF R)
             {
-                var list = d.hub.Controls != null ? d.hub.Controls.Sessions : new List<UserSession>();
+                var list = d.hub.Controls != null ? d.hub.Controls.Sessions.FindAll(u => !Off("user:" + u.User)) : new List<UserSession>();
                 int remote = 0; foreach (var u in list) if (u.Remote) remote++;
                 TileTitle(g, R, "Users", list.Count == 0 ? null : list.Count + " signed in" + (remote > 0 ? " · " + remote + " remote" : ""));
                 float y = R.Y + Theme.F(42), rowH = Theme.F(36);
@@ -1860,7 +2015,7 @@ namespace Vitals
 
             static void Fans(Graphics g, Dashboard d, RectangleF R)
             {
-                var fans = new List<Sensor>(d.hub.Fans);
+                var fans = Vis(d.hub.Fans);
                 TileTitle(g, R, "Fans", fans.Count + (fans.Count == 1 ? " fan" : " fans"));
                 fans.Sort((a, b) => (float.IsNaN(b.Value) ? -1 : b.Value).CompareTo(float.IsNaN(a.Value) ? -1 : a.Value));
                 float y = R.Y + Theme.F(42), rowH = Theme.F(32);
@@ -1879,9 +2034,11 @@ namespace Vitals
             static void Drives(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
+                var vis = Vis(hub.Drives);
+                if (vis.Count == 1 && R.Height >= Theme.F(200)) { OneDrive(g, d, R, vis[0]); return; }
                 TileTitle(g, R, "Drives", null);
                 float y = R.Y + Theme.F(42);
-                foreach (var used in hub.Drives)
+                foreach (var used in Vis(hub.Drives))
                 {
                     if (y + Theme.F(34) > R.Bottom - Theme.F(4)) break;
                     string root = used.Id.Substring(0, used.Id.Length - "/used".Length);
@@ -1897,13 +2054,45 @@ namespace Vitals
                 }
             }
 
+            /// <summary>A big card set to one drive: its name, how full, free of size, and its disk's read and write history.</summary>
+            static void OneDrive(Graphics g, Dashboard d, RectangleF R, Sensor used)
+            {
+                var hub = d.hub;
+                string root = used.Id.Substring(0, used.Id.Length - "/used".Length);
+                string letter = root.Substring(root.LastIndexOf('/') + 1);
+                var free = hub.Get(root + "/free"); var size = hub.Get(root + "/total");
+                TileTitle(g, R, used.HardwareName.Replace("Windows · Drive ", ""), null, "Drives");
+                float x = R.X + Theme.F(14), w = R.Width - Theme.F(28), y = R.Y + Theme.F(42);
+                string num, unit; Units.Split(used.Type, used.Value, out num, out unit);
+                var big = Theme.Bold(30);
+                float nw = Draw.Text(g, num, big, Theme.Text, x, y, 0);
+                Draw.Text(g, unit + " used", Theme.Font(13), Theme.Text2, x + nw + Theme.F(4), y + Theme.F(18), 0);
+                if (free != null && size != null)
+                    Draw.Text(g, Units.Format(SensorType.Bytes, free.Value) + " free of " + Units.Format(SensorType.Bytes, size.Value), Theme.Font(12.5f), Theme.Text2, R.Right - Theme.F(14), y + Theme.F(18), 2);
+                y += Theme.F(48);
+                float frac = used.Value / 100f;
+                Draw.Bar(g, new RectangleF(x, y, w, Theme.F(8)), frac, frac > 0.9f ? Theme.TempHot : Theme.DiskRead);
+                y += Theme.F(22);
+                // the physical disk that holds this letter: its read and write speed over time
+                Sensor rd = null;
+                foreach (var s in hub.DiskEach) if (s.HardwareName.IndexOf(letter + ":", StringComparison.OrdinalIgnoreCase) >= 0) { rd = s; break; }
+                if (rd != null && R.Bottom - y > Theme.F(70))
+                {
+                    var wr = hub.Get(rd.Id.Substring(0, rd.Id.LastIndexOf('/')) + "/write");
+                    var lines = new List<Series>();
+                    lines.Add(new Series(rd, Theme.DiskRead, 0, "Read") { Fill = hub.Cfg.chartFill });
+                    if (wr != null) lines.Add(new Series(wr, Theme.DiskWrite, 0, "Write") { Fill = hub.Cfg.chartFill });
+                    Draw.Chart(g, new RectangleF(x - Theme.F(4), y, w + Theme.F(8), R.Bottom - y - Theme.F(8)), hub, lines, d.RangeSeconds, d.chartState, true);
+                }
+            }
+
             /// <summary>Per drive (from Libre Hardware Monitor): temperature, life left, data written, hours on.</summary>
             static void Health(Graphics g, Dashboard d, RectangleF R)
             {
                 var hub = d.hub;
                 TileTitle(g, R, "Drive health", null);
                 float y = R.Y + Theme.F(42);
-                foreach (var hw in hub.StorageHw)
+                foreach (var hw in VisIds(hub.StorageHw))
                 {
                     if (y + Theme.F(40) > R.Bottom) break;
                     Sensor any = null;
@@ -1944,7 +2133,7 @@ namespace Vitals
             static List<KeyValuePair<Sensor, Sensor>> Adapters(Hub hub)
             {
                 var list = new List<KeyValuePair<Sensor, Sensor>>();
-                foreach (var hw in hub.NicHw)
+                foreach (var hw in VisIds(hub.NicHw))
                 {
                     var dn = hub.Find(hw, SensorType.Throughput, "Download Speed"); var up = hub.Find(hw, SensorType.Throughput, "Upload Speed");
                     if (dn == null && up == null) continue;
@@ -1979,15 +2168,26 @@ namespace Vitals
                         {
                             title = "Threads";
                             float sum = 0, top = float.NaN; int n = 0;
-                            foreach (var c in hub.Cores) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; if (float.IsNaN(top) || c.Value > top) top = c.Value; }
+                            foreach (var c in Vis(hub.Cores)) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; if (float.IsNaN(top) || c.Value > top) top = c.Value; }
                             if (!d.MainElsewhere(hub.Pick(Role.CpuLoad), null)) lines.Add(new KeyValuePair<string, string>("Average", n > 0 ? Units.Format(SensorType.Load, sum / n) : "–"));
                             lines.Add(new KeyValuePair<string, string>("Busiest", Units.Format(SensorType.Load, top)));
-                            strip = hub.Cores;
+                            strip = Vis(hub.Cores);
+                            break;
+                        }
+                    case "top":
+                        {
+                            bool byMem = curCfg != null && cur != null && curCfg.Opt(cur.Key, "sort") == "mem";
+                            foreach (var kv in TopGroups(hub, Key, byMem))
+                            {
+                                if (Off("proc:" + kv.Key)) continue;
+                                if (lines.Count == 3) break;
+                                lines.Add(new KeyValuePair<string, string>(kv.Key, byMem ? Units.Format(SensorType.Bytes, (float)kv.Value[1]) : Units.Format(SensorType.Load, (float)kv.Value[0])));
+                            }
                             break;
                         }
                     case "users":
                         {
-                            var ss = hub.Controls != null ? hub.Controls.Sessions : new List<UserSession>();
+                            var ss = hub.Controls != null ? hub.Controls.Sessions.FindAll(u => !Off("user:" + u.User)) : new List<UserSession>();
                             int rem = 0; foreach (var u in ss) if (u.Remote) rem++;
                             if (ss.Count > 0)       // nothing until the first read
                             {
@@ -2000,30 +2200,38 @@ namespace Vitals
                         {
                             title = "Core clocks";
                             float sum = 0, top = float.NaN; int n = 0;
-                            foreach (var c in hub.CoreClocks) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; if (float.IsNaN(top) || c.Value > top) top = c.Value; }
+                            foreach (var c in Vis(hub.CoreClocks)) if (!float.IsNaN(c.Value)) { sum += c.Value; n++; if (float.IsNaN(top) || c.Value > top) top = c.Value; }
                             lines.Add(new KeyValuePair<string, string>("Average", n > 0 ? Units.Format(SensorType.Clock, sum / n) : "–"));
                             lines.Add(new KeyValuePair<string, string>("Fastest", Units.Format(SensorType.Clock, top)));
-                            strip = hub.CoreClocks; stripType = SensorType.Clock;
+                            strip = Vis(hub.CoreClocks); stripType = SensorType.Clock;
                             break;
                         }
                     case "fans":
                         {
-                            var fans = new List<Sensor>(hub.Fans);
+                            var fans = Vis(hub.Fans);
                             fans.Sort((a, b) => (float.IsNaN(b.Value) ? -1 : b.Value).CompareTo(float.IsNaN(a.Value) ? -1 : a.Value));
                             for (int i = 0; i < Math.Min(3, fans.Count); i++) lines.Add(new KeyValuePair<string, string>(fans[i].Name, Units.Format(fans[i])));
                             break;
                         }
                     case "drives":
-                        foreach (var used in hub.Drives)
+                        foreach (var used in Vis(hub.Drives))
                         {
                             if (lines.Count == 3) break;
                             string name = used.HardwareName.Replace("Windows · Drive ", "");
                             int sp = name.IndexOf(' '); if (sp > 0) name = name.Substring(0, sp);
                             lines.Add(new KeyValuePair<string, string>(name + " used", Units.Format(used)));
                         }
+                        if (Vis(hub.Drives).Count == 1)
+                        {
+                            var one = Vis(hub.Drives)[0];
+                            string rt = one.Id; rt = rt.Substring(0, rt.Length - "/used".Length);
+                            if (hub.Cfg.Opt(Key, "name") == null) title = one.HardwareName.Replace("Windows · Drive ", "");   // one drive: its name, its use
+                            lines.Clear(); lines.Add(new KeyValuePair<string, string>("Used", Units.Format(one)));
+                            var fr = hub.Get(rt + "/free"); if (fr != null) lines.Add(new KeyValuePair<string, string>("Free", Units.Format(SensorType.Bytes, fr.Value)));
+                        }
                         break;
                     case "health":
-                        foreach (var hw in hub.StorageHw)
+                        foreach (var hw in VisIds(hub.StorageHw))
                         {
                             var temp = hub.Find(hw, SensorType.Temperature, "Composite Temperature", "Temperature", "Temperature #1");
                             var life = hub.Find(hw, SensorType.Level, "Life", "Remaining Life");
@@ -2263,12 +2471,13 @@ namespace Vitals
         /// <summary>Add tile: after the last row, so the gaps you left stay empty.</summary>
         void AddTile(string key)
         {
-            hub.Cfg.Layout.Add(Config.Entry(key, key.StartsWith("gauge:") ? 's' : 'w', 0, EndRow(sections[0]), ""));
+            hub.Cfg.Layout.Add(Config.Entry(hub.Cfg.NewCopyKey(key), key.StartsWith("gauge:") ? 's' : 'w', 0, EndRow(sections[0]), ""));
             Changed();
         }
 
         /// <summary>For the tests: whether Add tile offers the key (not grayed out), as the menu decides.</summary>
-        public bool AddableForTest(string key) { var t = Make(key + "|s"); return t != null && hub.Cfg.IndexOf(key) < 0 && t.Available(hub); }
+        public static List<KeyValuePair<string, double[]>> TopForTest(Hub h, bool byMem) { return CardTile.TopGroups(h, "", byMem); }
+        public bool AddableForTest(string key) { var t = Make(key + "|s"); return t != null && t.Available(hub); }
         public void AddForTest(string key) { layoutVersion = -1; DoLayout(); AddTile(key); layoutVersion = -1; DoLayout(); }
         public bool ShowsForTest(string key) { foreach (var t in tiles) if (t.Key == key) return true; return false; }
 

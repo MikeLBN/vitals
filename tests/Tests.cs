@@ -65,6 +65,7 @@ namespace Vitals
             Section("Actions from other devices, sound, power plans, FPS"); ActionTests();
             Section("Fluent UI System Icons"); IconTests();
             Section("Users signed in"); UserTests(); UserTileTests();
+            Section("Card settings and copies"); CardTests();
             Section("Settings saved and loaded"); ConfigRoundTripTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");
