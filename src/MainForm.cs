@@ -125,7 +125,7 @@ namespace Vitals
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            Native.DarkTitleBar(Handle, 0x14100E);   // BGR of Theme.Bg
+            Theme.TitleBar(Handle);
         }
 
         protected override void OnShown(EventArgs e)
@@ -261,7 +261,7 @@ namespace Vitals
                 FormBorderStyle = FormBorderStyle.Sizable;
                 Bounds = dashPrevBounds;
                 WindowState = dashPrevState == FormWindowState.Minimized ? FormWindowState.Normal : dashPrevState;
-                Native.DarkTitleBar(Handle, 0x14100E);
+                Theme.TitleBar(Handle);
             }
             header.Invalidate();
             dash.Relayout();

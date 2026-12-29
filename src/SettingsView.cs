@@ -100,6 +100,18 @@ namespace Vitals
             Line("Temperature", temp, null);
             temp.Changed += delegate { cfg.fahrenheit = temp.Selected == 1; Units.Fahrenheit = cfg.fahrenheit; Save(); Display(); };
 
+            var look = new Segmented("", "", "", "") { Swatches = Theme.LevelBg };
+            look.Selected = Theme.Level;
+            Line("Colors", look, null);
+            look.Changed += delegate
+            {
+                cfg.themeLevel = look.Selected; Save();
+                var roots = new System.Collections.Generic.List<Control>(); foreach (Form f in Application.OpenForms) roots.Add(f);
+                Theme.Switch(cfg.themeLevel, roots);
+                foreach (Form f in Application.OpenForms) try { Theme.TitleBar(f.Handle); } catch { }
+                Display();
+            };
+
             var fill = new Segmented("Filled", "Lines");
             fill.Selected = cfg.chartFill ? 0 : 1;
             Line("Charts", fill, null);

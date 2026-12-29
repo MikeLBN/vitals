@@ -230,7 +230,7 @@ namespace Vitals
         {
             var sb = new StringBuilder(64 * 1024);
             var inv = CultureInfo.InvariantCulture;
-            sb.Append("{\"app\":\"Vitals\",\"version\":").Append(Q(BuildInfo.Version)).Append(",\"machine\":").Append(Q(machine))
+            sb.Append("{\"app\":\"Vitals\",\"version\":").Append(Q(BuildInfo.Version)).Append(",\"machine\":").Append(Q(machine)).Append(",\"accent\":").Append(Q(Theme.AccentHex)).Append(",\"theme\":").Append(Theme.WebJson)
               .Append(",\"lhm\":").Append(lhmConnected ? "true" : "false").Append(",\"sensors\":[");
             for (int i = 0; i < readings.Count; i++)
             {

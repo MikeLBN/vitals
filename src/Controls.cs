@@ -67,11 +67,11 @@ namespace Vitals
             if (down) fill = Theme.Mix(fill, Color.Black, 0.15f);
             if (!Enabled) fill = Theme.Panel;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Draw.FillRound(g, r, Theme.F(7), fill);
-            if (!Primary) using (var p = Theme.Round(r, Theme.F(7))) using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, p);
+            Draw.FillRound(g, r, Theme.F(4), fill);
+            if (!Primary) using (var p = Theme.Round(r, Theme.F(4))) using (var pen = new Pen(Theme.Grid)) g.DrawPath(pen, p);
             var f = Theme.Bold(13);
             var sz = Draw.Measure(g, Text, f);
-            Color tc = Enabled ? (Primary ? Color.White : Theme.Text) : Theme.Text3;
+            Color tc = Enabled ? (Primary ? Theme.OnAccent : Theme.Text) : Theme.Text3;
             if (icon != null)
             {
                 float isz = Theme.F(16), x0 = (Width - (isz + Theme.F(6) + sz.Width)) / 2f;
@@ -103,7 +103,7 @@ namespace Vitals
             if (!on) using (var p = Theme.Round(r, r.Height / 2)) using (var pen = new Pen(Theme.Text3)) g.DrawPath(pen, p);
             float d = r.Height - Theme.F(8);
             float x = on ? r.Right - d - Theme.F(4) : r.X + Theme.F(4);
-            Draw.Dot(g, x + d / 2, r.Y + r.Height / 2, d / 2, on ? Color.White : Theme.Text2);
+            Draw.Dot(g, x + d / 2, r.Y + r.Height / 2, d / 2, on ? Theme.OnAccent : Theme.Text2);
         }
     }
 
@@ -122,12 +122,15 @@ namespace Vitals
             Cursor = Cursors.Hand;
         }
         public int Selected { get { return sel; } set { if (sel != value) { sel = value; Invalidate(); } } }
+        int[] swatches;
+        /// <summary>Colors (0xRRGGBB) to show as small squares in place of the texts.</summary>
+        public int[] Swatches { get { return swatches; } set { swatches = value; Width = Theme.S(36) * items.Length + Theme.S(6); Invalidate(); } }
         float[] Edges(Graphics g)
         {
             var e = new float[items.Length + 1];
             float total = 0;
             var ws = new float[items.Length];
-            for (int i = 0; i < items.Length; i++) { ws[i] = Draw.Measure(g, items[i], Theme.Font(12.5f)).Width + Theme.F(22); total += ws[i]; }
+            for (int i = 0; i < items.Length; i++) { ws[i] = swatches != null ? Theme.F(36) : Draw.Measure(g, items[i], Theme.Font(12.5f)).Width + Theme.F(22); total += ws[i]; }
             float k = (Width - Theme.F(6)) / total;
             e[0] = Theme.F(3);
             for (int i = 0; i < items.Length; i++) e[i + 1] = e[i] + ws[i] * k;
@@ -156,14 +159,22 @@ namespace Vitals
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
             Draw.Setup(g);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Draw.FillRound(g, r, Theme.F(8), Theme.Panel2);
+            Draw.FillRound(g, r, Theme.F(4), Theme.Panel2);
             var ed = Edges(g);
             var f = Theme.Font(12.5f);
             for (int i = 0; i < items.Length; i++)
             {
                 var cr = new RectangleF(ed[i], Theme.F(3), ed[i + 1] - ed[i], Height - Theme.F(6.5f));
-                if (i == sel) Draw.FillRound(g, cr, Theme.F(6), Theme.Hover);
-                else if (i == hover) Draw.FillRound(g, cr, Theme.F(6), Theme.A(Theme.Hover, 120));
+                if (i == sel) Draw.FillRound(g, cr, Theme.F(3), Theme.Hover);
+                else if (i == hover) Draw.FillRound(g, cr, Theme.F(3), Theme.A(Theme.Hover, 120));
+                if (swatches != null && i < swatches.Length)
+                {
+                    float q = Math.Min(cr.Height - Theme.F(8), cr.Width - Theme.F(12));
+                    var sq = new RectangleF(cr.X + (cr.Width - q) / 2, cr.Y + (cr.Height - q) / 2, q, q);
+                    Draw.FillRound(g, sq, Theme.F(3), Theme.C(swatches[i]));
+                    using (var p = Theme.Round(sq, Theme.F(3))) using (var pen = new Pen(i == sel ? Theme.Accent : Theme.Text3, i == sel ? Theme.F(2) : 1)) g.DrawPath(pen, p);
+                    continue;
+                }
                 var sz = Draw.Measure(g, items[i], f);
                 Draw.Text(g, items[i], i == sel ? Theme.Bold(12.5f) : f, i == sel ? Theme.Text : Theme.Text2, cr.X + cr.Width / 2, cr.Y + (cr.Height - sz.Height) / 2, 1);
             }
@@ -206,8 +217,8 @@ namespace Vitals
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
             Draw.Setup(g);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Draw.FillRound(g, r, Theme.F(7), Theme.Panel2);
-            using (var p = Theme.Round(r, Theme.F(7))) using (var pen = new Pen(focused ? Theme.Accent : Theme.Border, focused ? Theme.F(1.4f) : 1)) g.DrawPath(pen, p);
+            Draw.FillRound(g, r, Theme.F(4), Theme.Panel2);
+            using (var p = Theme.Round(r, Theme.F(4))) using (var pen = new Pen(focused ? Theme.Accent : Theme.Grid, focused ? Theme.F(1.4f) : 1)) g.DrawPath(pen, p);
         }
     }
 }
@@ -233,7 +244,7 @@ namespace Vitals
                 ok.Click += delegate { f.DialogResult = DialogResult.OK; };
                 cancel.Click += delegate { f.DialogResult = DialogResult.Cancel; };
                 box.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; } else if (e.KeyCode == Keys.Escape) f.DialogResult = DialogResult.Cancel; };
-                f.Shown += delegate { box.Box.Focus(); try { Native.DarkTitleBar(f.Handle, 0x14100E); } catch { } };
+                f.Shown += delegate { box.Box.Focus(); try { Theme.TitleBar(f.Handle); } catch { } };
                 return f.ShowDialog(owner) == DialogResult.OK && box.Text.Length > 0 ? box.Text : null;
             }
         }

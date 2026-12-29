@@ -80,11 +80,13 @@ namespace Vitals
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
         /// <summary>Dark title bar (Windows 10 1809+ / 11), and on Windows 11 the title bar color.</summary>
-        public static void DarkTitleBar(IntPtr hwnd, int captionColorBgr)
+        public static void DarkTitleBar(IntPtr hwnd, int captionColorBgr) { DarkTitleBar(hwnd, true, captionColorBgr); }
+
+        public static void DarkTitleBar(IntPtr hwnd, bool dark, int captionColorBgr)
         {
             try
             {
-                int on = 1;
+                int on = dark ? 1 : 0;
                 if (DwmSetWindowAttribute(hwnd, 20, ref on, 4) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, 4);
                 int c = captionColorBgr;
                 DwmSetWindowAttribute(hwnd, 35, ref c, 4);   // DWMWA_CAPTION_COLOR (Windows 11 only, ignored elsewhere)

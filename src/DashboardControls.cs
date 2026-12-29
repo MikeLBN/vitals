@@ -96,8 +96,8 @@ namespace Vitals
             void Button(Graphics g, Dashboard d, RectangleF b, string id, string glyph, string label, bool on, bool enabled)
             {
                 bool hot = enabled && Hot(d, b);
-                Draw.FillRound(g, b, Theme.F(8), on ? Theme.A(Theme.Accent, hot ? 90 : 60) : hot ? Theme.Border : Theme.Panel2);
-                Color c = !enabled ? Theme.Text3 : on ? Color.White : Theme.Text;
+                Draw.FillRound(g, b, Theme.F(4), on ? (hot ? Theme.Mix(Theme.Accent, Color.White, 0.1f) : Theme.Accent) : hot ? Theme.Mix(Theme.Panel2, Color.White, 0.06f) : Theme.Panel2);
+                Color c = !enabled ? Theme.Text3 : on ? Theme.OnAccent : Theme.Text;
                 float gs = Math.Min(Theme.F(16), b.Height - Theme.F(10));
                 bool withLabel = label != null && b.Width > gs + Draw.Measure(g, label, Theme.Font(12)).Width + Theme.F(26);
                 float gx = withLabel ? b.X + Theme.F(10) : b.X + (b.Width - gs) / 2;
@@ -178,7 +178,7 @@ namespace Vitals
                 var hub = d.hub;
                 var c = hub.Controls;
                 bool act = CanAct(hub);
-                TileTitle(g, r, hub.MachineName, null);
+                TileTitle(g, r, hub.MachineName, null, "System");
                 float y = r.Y + Theme.F(38);
                 string plan = c != null ? c.NameOf(c.Plans, c.Plan) : null;
                 bool small = r.Width < Theme.F(230);

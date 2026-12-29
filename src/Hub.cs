@@ -29,7 +29,7 @@ namespace Vitals
         Extras extras;                                 // sound, power plans, latency, FPS (local windows)
         /// <summary>What the dashboard's controls choose from: this PC's, or what the other PC shares.</summary>
         public Controls Controls { get; private set; }
-        public volatile bool WantPing, WantFps;        // a tile shows them (set by the dashboard)
+        public volatile bool WantPing, WantFps, WantUsers;        // a tile shows them (set by the dashboard)
 
         /// <summary>Whether the main data source answers: Libre Hardware Monitor here, or the other PC.</summary>
         public bool SourceConnected { get { return IsRemote ? Remote.Connected : Cfg.lhmEnabled && Lhm.Connected; } }
@@ -187,6 +187,7 @@ namespace Vitals
                     if (win != null) { try { win.Collect(list); } catch { } }
                     var share = Share;
                     bool shared = share != null && share.Wanted;
+                    extras.WantUsers = WantUsers || shared;
                     try { extras.Collect(list, WantPing || shared, WantFps || shared); } catch (Exception ex) { App.LogQuiet(ex); }
                     string cj = extras.ControlsJson(ActionsAllowed);
                     ctl = Controls.Parse(cj);

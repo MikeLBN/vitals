@@ -48,6 +48,7 @@ namespace Vitals
 
                 var cfg = Config.Load(Config.FilePath);
                 Units.Fahrenheit = cfg.fahrenheit;
+                Theme.Apply(cfg.themeLevel);
                 using (var hub = new Hub(cfg, cl.Host, cl.User, cl.Password))
                 {
                     var form = new MainForm(hub, cl.Name);
