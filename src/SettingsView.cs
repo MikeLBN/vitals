@@ -117,6 +117,10 @@ namespace Vitals
             Line("Charts", fill, null);
             fill.Changed += delegate { cfg.chartFill = fill.Selected == 0; Save(); Display(); };
 
+            var liveT = new Toggle { Checked = cfg.liveTiles };
+            Line("Live tiles", liveT, null);
+            liveT.Changed += delegate { cfg.liveTiles = liveT.Checked; Save(); Display(); };
+
             var top = new Toggle { Checked = cfg.alwaysOnTop };
             Line("Always on top", top, null);
             top.Changed += delegate { cfg.alwaysOnTop = top.Checked; var f = FindForm(); if (f != null) f.TopMost = top.Checked; Save(); };

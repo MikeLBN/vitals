@@ -108,6 +108,22 @@ namespace Vitals
             Check(d.OffersLhmForTest, "an Open button once it is");
         }
 
+        /// <summary>Live tiles: small gauges turn to their history; tiles with nothing more to show don't.</summary>
+        static void LiveTileTests()
+        {
+            var cfg = new Config();
+            Check(cfg.liveTiles, "live tiles are on by default");
+            cfg.tiles.Clear(); cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s|0,0", "gauge:MemLoad|b|1,0", "chart:cpu|w|0,2" });
+            var hub = new Hub(cfg); for (int i = 0; i < 5; i++) hub.Apply(Sample(), i);
+            var d = new Dashboard(hub); d.Width = 1200; d.Height = 700; d.CreateControl();
+            using (var b = new Bitmap(1200, 700)) d.DrawToBitmap(b, new Rectangle(0, 0, 1200, 700));
+            Check(d.CanTurnForTest("gauge:CpuLoad"), "a small gauge turns to its history");
+            Check(!d.CanTurnForTest("gauge:MemLoad") && !d.CanTurnForTest("chart:cpu"), "a big gauge and a chart already show theirs, so they don't");
+            d.FlipForTest("gauge:CpuLoad", 0.5f);
+            using (var b = new Bitmap(1200, 700)) d.DrawToBitmap(b, new Rectangle(0, 0, 1200, 700));
+            Check(true, "a tile half turned draws without error");
+        }
+
         static void UserTileTests()
         {
             // on this PC: Add tile offers Users before any session was read, and once added the tile shows and fills

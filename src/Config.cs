@@ -21,6 +21,7 @@ namespace Vitals
         public List<string> groups = new List<string>();       // dashboard groups in order: "id|name|1" (1 = collapsed)
         public List<string> tiles = new List<string>();        // dashboard layout in order: "gauge:CpuLoad|s", "chart:net|w", "sensor:<id>|s" …; empty = default
         public bool chartFill = true;                          // filled area under chart lines
+        public bool liveTiles = true;                          // small tiles turn to their other side now and then, like Windows 8
         public bool shareEnabled = false;                      // serve this PC's data to other Vitals windows and browsers
         public int sharePort = 8086;
         public bool shareActions = false;    // other devices may use the controls (volume, media, power, end task)
@@ -109,6 +110,7 @@ namespace Vitals
                 c.groups = Strings(d, "groups");
                 foreach (var id in Strings(d, "pinned")) c.Pin(id);       // v1.0.1–1.0.4 kept pinned sensors in their own list
                 c.chartFill = Json.Bool(d, "chartFill", true);
+                c.liveTiles = Json.Bool(d, "liveTiles", true);
                 c.shareEnabled = Json.Bool(d, "shareEnabled", false);
                 c.sharePort = Clamp((int)Json.Num(d, "sharePort", 8086), 1024, 65535);
                 c.shareActions = Json.Bool(d, "shareActions", false);
@@ -292,7 +294,7 @@ namespace Vitals
                 d["fahrenheit"] = fahrenheit; d["alwaysOnTop"] = alwaysOnTop;
                 d["tiles"] = new List<object>(tiles.ToArray());
                 d["groups"] = new List<object>(groups.ToArray());
-                d["chartFill"] = chartFill; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
+                d["chartFill"] = chartFill; d["liveTiles"] = liveTiles; d["shareEnabled"] = shareEnabled; d["sharePort"] = sharePort;
                 d["winX"] = winX; d["winY"] = winY; d["winW"] = winW; d["winH"] = winH; d["winMax"] = winMax;
                 d["updateToken"] = updateToken; d["autoUpdateCheck"] = autoUpdateCheck; d["lhmExe"] = lhmExe; d["procSteady"] = procSteady; d["scaleMode"] = (double)scaleMode; d["scaleCols"] = (double)scaleCols; d["minimizeToTray"] = minimizeToTray; d["themeLevel"] = (double)themeLevel;
                 d["cardOpts"] = new List<object>(cardOpts.ToArray());

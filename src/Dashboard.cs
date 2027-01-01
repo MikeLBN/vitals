@@ -37,6 +37,9 @@ namespace Vitals
             public virtual List<Series> Lines(Hub h) { return null; }
             /// <summary>Whether hovering opens it bigger (not for tiles with controls).</summary>
             public virtual bool Opens { get { return true; } }
+            /// <summary>Live tile: the sensor its other side shows (its history), or null when it has nothing more to show.</summary>
+            public virtual Sensor Back(Hub h) { return null; }
+            public float Flip;               // 0 front, 1 the other side; slides up between them
         }
 
         // ---- what the dashboard already shows, so a reading appears once ----
@@ -168,6 +171,8 @@ namespace Vitals
         int dropCol, dropRow;
         float gridTop;
         readonly Timer dwellTimer = new Timer { Interval = 90 };
+        readonly Timer liveTimer = new Timer { Interval = 3500 };
+        Tile live; float liveTarget; int liveNext;     // the one tile turned (or turning) now; tiles take turns
         readonly Timer lhmTimer = new Timer { Interval = 5000 };
         volatile string lhmOffer;           // Libre Hardware Monitor isn't running, but its file is known: the banner offers to open it
         volatile bool lhmLooking, lhmSeen;
@@ -179,6 +184,8 @@ namespace Vitals
             animTimer.Tick += delegate { Animate(); };
             dwellTimer.Tick += delegate { dwellTimer.Stop(); if (dragging) Preview(); };
             lhmTimer.Tick += delegate { LookForLhm(); };
+            liveTimer.Tick += delegate { LiveStep(); };
+            liveTimer.Start();
             if (!hub.IsRemote) { lhmTimer.Start(); LookForLhm(); }
             hoverTimer.Tick += delegate
             {
@@ -721,6 +728,14 @@ namespace Vitals
                 float d = sc.Header.Y - sc.HY;
                 if (Math.Abs(d) < 0.6f) sc.HY = sc.Header.Y; else { sc.HY += d * k; sliding = true; }
             }
+            if (live != null && live.Flip != liveTarget)
+            {
+                float step = dt / 420f;
+                live.Flip = liveTarget > live.Flip ? Math.Min(liveTarget, live.Flip + step) : Math.Max(liveTarget, live.Flip - step);
+                InvalidateV(new RectangleF(live.D.X - 2, live.D.Y - scroll - 2, live.D.Width + 4, live.D.Height + 4));
+                sliding = true;
+                if (live.Flip == 0 && liveTarget == 0) live = null;
+            }
             foreach (var t in tiles)
             {
                 if (t.D == t.R || (dragging && t == drag)) continue;
@@ -781,7 +796,7 @@ namespace Vitals
             {
                 if (!dragging && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
                 {
-                    dragging = true; drag = downTile; Close(); open = null; openT = 0; hover = null;
+                    dragging = true; drag = downTile; Close(); open = null; openT = 0; hover = null; LiveReset();
                     dragOffset = new PointF(downAt.X - drag.R.X, downAt.Y + scroll - drag.R.Y);
                     dropCol = drag.Col; dropRow = drag.Row; dropSection = drag.S; dropAppend = false;
                     Position(false);
@@ -794,6 +809,7 @@ namespace Vitals
             if (t != hover)
             {
                 hover = t;
+                if (t != null && t == live) LiveReset();     // under the mouse: its front, and it holds still
                 hoverTimer.Stop();
                 if (open != null && t != open) Close();
                 if (t != null && t != open && t.Size != 'x' && t.Opens) hoverTimer.Start();     // a big wide tile already shows it all
@@ -1273,7 +1289,20 @@ namespace Vitals
             cur = t; curCfg = hub.Cfg;
             string nm = hub.Cfg.Opt(t.Key, "name");
             if (nm != null) t.Title = nm;
-            try { t.Paint(g, this, r, opened); }
+            try
+            {
+                if (t.Flip <= 0 || snapshot) t.Paint(g, this, r, opened);
+                else
+                {
+                    // the front slides up and out, the other side slides in under it (eased), like a Windows 8 live tile
+                    float e = t.Flip * t.Flip * (3 - 2 * t.Flip), h = r.Height;
+                    var s2 = g.Save(); g.TranslateTransform(0, -e * h);
+                    if (e < 1) t.Paint(g, this, r, opened);
+                    g.Restore(s2); s2 = g.Save(); g.TranslateTransform(0, (1 - e) * h);
+                    PaintBack(g, t, r);
+                    g.Restore(s2);
+                }
+            }
             finally { g.Restore(st); cur = keepCur; curCfg = keepCfg; t.Title = keepTitle; }
             if (hv)
                 using (var p = Theme.Round(r, Theme.F(8))) using (var pen = new Pen(t == open ? Theme.A(Theme.Accent, (int)(60 + 80 * openT)) : Theme.A(Theme.Text, 30), Theme.F(1))) g.DrawPath(pen, p);
@@ -1343,6 +1372,79 @@ namespace Vitals
                 catch { lhmLooking = false; }
             });
         }
+
+        // ---- live tiles ----
+
+        /// <summary>Whether tiles may turn now: switched on, Windows animates, the window shows, nobody drags or hovers.</summary>
+        bool LiveAllowed()
+        {
+            if (snapshot || !hub.Cfg.liveTiles || dragging || dragGroup != null || open != null || !Visible) return false;
+            try { if (!SystemInformation.UIEffectsEnabled) return false; } catch { }
+            var f = FindForm();
+            return f == null || (f.Visible && f.WindowState != FormWindowState.Minimized);
+        }
+
+        /// <summary>A tile whose other side can show now: small, something more to show, not running hot, not under the mouse.</summary>
+        bool CanTurn(Tile t)
+        {
+            if (t == hover || t.S.Collapsed || t.S.T < 1) return false;
+            var s = t.Back(hub);
+            if (s == null || float.IsNaN(s.Value)) return false;
+            if (s.Type == SensorType.Temperature && s.Value >= 85) return false;      // a hot reading stays in view
+            if (s.Type == SensorType.Load && (t.Key == "gauge:CpuLoad" || t.Key == "gauge:GpuLoad") && s.Value >= 95) return false;
+            var vis = new RectangleF(0, scroll, VW, VH);
+            return t.R.IntersectsWith(vis);
+        }
+
+        /// <summary>Every few seconds: the turned tile turns back, or the next one in line turns to its other side.</summary>
+        void LiveStep()
+        {
+            if (live != null)
+            {
+                if (liveTarget == 1) { liveTarget = 0; StartAnim(); }     // back to its front, then the next one's turn
+                return;
+            }
+            if (!LiveAllowed() || tiles.Count == 0) return;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                var t = tiles[(liveNext + i) % tiles.Count];
+                if (!CanTurn(t)) continue;
+                liveNext = (tiles.IndexOf(t) + 1) % tiles.Count;
+                live = t; liveTarget = 1; StartAnim();
+                return;
+            }
+        }
+
+        /// <summary>Stops a turn at once (hover, drag, a setting): the tile shows its front again.</summary>
+        void LiveReset() { if (live != null) { live.Flip = 0; live = null; liveTarget = 0; Invalidate(); } }
+
+        /// <summary>A live tile's other side: its name and reading on top, the last minutes as a line below, with the lowest and average.</summary>
+        void PaintBack(Graphics g, Tile t, RectangleF r)
+        {
+            var s = t.Back(hub);
+            if (s == null) return;
+            Color c = t is GaugeTile ? RoleColorOf(t, s) : Theme.Accent;
+            TileTitle(g, r, t.Title, null);
+            float x = r.X + Theme.F(14), w = r.Width - Theme.F(28);
+            string num, unit; Units.Split(s.Type, s.Value, out num, out unit);
+            float nw = Draw.Text(g, num, Theme.Bold(22), Theme.Text, x, r.Y + Theme.F(34), 0);
+            Draw.Text(g, unit, Theme.Font(12), Theme.Text2, x + nw + Theme.F(3), r.Y + Theme.F(45), 0);
+            float lo, avg, hi; Stats(hub, s, RangeSeconds, out lo, out avg, out hi);
+            float sy = r.Y + Theme.F(70), sb = r.Bottom - Theme.F(24);
+            if (sb - sy > Theme.F(14)) Draw.Spark(g, new RectangleF(x, sy, w, sb - sy), hub, s, RangeSeconds, c);
+            if (!float.IsNaN(avg))
+                Draw.TextFit(g, "low " + Units.Format(s.Type, lo) + "  ·  avg " + Units.Format(s.Type, avg), Theme.Font(11), Theme.Text3, x, r.Bottom - Theme.F(20), w, 0);     // the front already shows the top
+        }
+
+        static Color RoleColorOf(Tile t, Sensor s)
+        {
+            Func<float, Color> col; float f = GaugeTile.FracOf(t, s, out col);
+            return col(Math.Max(0, Math.Min(1, float.IsNaN(f) ? 0 : f)));
+        }
+
+        /// <summary>For the pictures: turn a tile part way (0 front, 1 the other side).</summary>
+        public void FlipForTest(string key, float flip) { foreach (var t in tiles) t.Flip = t.Key == key ? flip : 0; live = null; Invalidate(); }
+        public bool CanTurnForTest(string key) { var t = tiles.Find(x => x.Key == key); return t != null && CanTurn(t); }
 
         /// <summary>For the tests and pictures: the banner as when Libre Hardware Monitor isn't running.</summary>
         public void OfferLhmForTest(string exe) { lhmOffer = exe; Invalidate(); }
@@ -1544,6 +1646,9 @@ namespace Vitals
 
             public override Sensor Target(Hub h) { return h.Pick(role); }
             public override Sensor Main(Hub h) { return h.Pick(role); }
+            public override Sensor Back(Hub h) { return Size == 's' ? h.Pick(role) : null; }     // bigger ones already show their history
+
+            public static float FracOf(Tile t, Sensor s, out Func<float, Color> col) { var gt = t as GaugeTile; return Frac(s, gt != null ? gt.role : Role.CpuLoad, out col); }
 
             public static float Frac(Sensor s, Role role, out Func<float, Color> col)
             {
