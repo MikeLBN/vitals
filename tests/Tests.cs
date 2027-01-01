@@ -53,6 +53,7 @@ namespace Vitals
             Section("Watching a PC that only runs Libre Hardware Monitor"); RemoteLhmTests();
             Section("Dashboard tiles"); TileTests();
             Section("Moving and resizing tiles keeps the others in place"); DragTests();
+            Section("Dragging a tile: others slide along, like the Windows 8 Start screen"); FlowTests();
             Section("Dashboard groups"); GroupTests();
             Section("Empty rows and moving groups"); RowTests();
             Section("Layout export, import and reset"); LayoutFileTests();
@@ -759,11 +760,11 @@ namespace Vitals
                 if (kv.Key == "gauge:Battery") continue;
                 var a = kv.Value.Split(','); var b = after[kv.Key].Split(',');
                 if (int.Parse(a[1]) + int.Parse(a[3]) <= tr && kv.Value != after[kv.Key]) aboveSame = false;
-                if (a[0] != b[0] || int.Parse(b[1]) < int.Parse(a[1])) onlyDown = false;
+                if (int.Parse(b[1]) * 100 + int.Parse(b[0]) < int.Parse(a[1]) * 100 + int.Parse(a[0])) onlyDown = false;
             }
             Check(aboveSame, "tiles above the drop point don't move");
-            Check(onlyDown, "tiles in the way only move down, in their own columns");
-            Check(after["card:system"].Split(',')[1] != tr.ToString(), "the tile that was there made room: " + after["card:system"]);
+            Check(onlyDown, "tiles in the way only slide along in reading order");
+            Check(after["card:system"] != before["card:system"], "the tile that was there made room: " + after["card:system"]);
             Check(NoOverlap(dash.Placed(1400)), "no two tiles overlap");
 
             // new readings and redraws don't move anything
@@ -1030,6 +1031,72 @@ namespace Vitals
             dash.Placed(600);
             a = H("g1"); b = H("g2");
             Check(a[1] != b[1] || a[0] != b[0], "a narrow window wraps columns it can't fit");
+        }
+
+        static void FlowTests()
+        {
+            // a mixed group: small, wide, big, with an empty cell left on purpose at (3,0)
+            var cfg = new Config();
+            cfg.groups.Add(Config.Group("g1", "Mixed", false));
+            cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s|0,0|g1", "gauge:CpuTemp|s|1,0|g1", "gauge:MemLoad|s|2,0|g1", "chart:cpu|w|0,1|g1", "chart:mem|b|2,1|g1",
+                "gauge:GpuLoad|s|0,2|g1", "gauge:CpuPower|s|1,2|g1", "chart:net|w|0,3|g1", "gauge:CpuClock|s|4,0|g1" });
+            var hub = new Hub(cfg); hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub); dash.Placed(1400);
+            var start = dash.CellsForTest();
+            Func<Dictionary<string, Point>, string> overlap = pl =>
+            {
+                var seen = new Dictionary<Point, string>();
+                foreach (var kv in pl)
+                {
+                    var sz = dash.SizeForTest(kv.Key);
+                    for (int x = 0; x < sz.X; x++) for (int y = 0; y < sz.Y; y++)
+                    {
+                        var q = new Point(kv.Value.X + x, kv.Value.Y + y);
+                        if (seen.ContainsKey(q)) return kv.Key + " on " + seen[q];
+                        seen[q] = kv.Key;
+                    }
+                }
+                return null;
+            };
+            Func<Point, int> order = q => q.Y * 100 + q.X;
+            bool noOverlap = true, onlyAfter = true, forward = true, again = true; string why = "";
+            var path = new[] { new Point(0, 0), new Point(1, 0), new Point(2, 0), new Point(3, 0), new Point(0, 1), new Point(1, 2), new Point(2, 2), new Point(0, 3), new Point(3, 1) };
+            foreach (var key in new[] { "gauge:CpuClock", "chart:cpu", "chart:mem" })
+                foreach (var at in path)
+                {
+                    var pl = dash.RoomForTest(key, at.X, at.Y);
+                    string o = overlap(pl); if (o != null) { noOverlap = false; why = key + " at " + at + ": " + o; }
+                    foreach (var kv in pl)
+                    {
+                        if (kv.Key == key) continue;
+                        var was = start[kv.Key];
+                        if (kv.Value != was)
+                        {
+                            // it moved: something must have been put where it was (the dragged tile or a tile that slid there)
+                            bool pushed = overlap(new Dictionary<string, Point> { { key, at }, { kv.Key, was } }) != null;
+                            foreach (var other in pl) if (!pushed && other.Key != kv.Key && other.Key != key && other.Value != start[other.Key] && overlap(new Dictionary<string, Point> { { other.Key, other.Value }, { kv.Key, was } }) != null) pushed = true;
+                            if (!pushed) { onlyAfter = false; why = kv.Key + " moved though nothing was put where it was (" + key + " at " + at + ")"; }
+                        }
+                        if (order(kv.Value) < order(was)) { forward = false; why = kv.Key + " moved back"; }
+                    }
+                    var pl2 = dash.RoomForTest(key, at.X, at.Y);
+                    foreach (var kv in pl) if (pl2[kv.Key] != kv.Value) again = false;
+                }
+            Check(noOverlap, "along a drag path over mixed sizes, tiles never overlap " + why);
+            Check(onlyAfter, "a tile moves only when something is put where it was " + (onlyAfter ? "" : why));
+            Check(forward, "tiles only slide along in reading order, never back " + (forward ? "" : why));
+            Check(again, "the same spot gives the same preview, worked out from where the drag began");
+            var back = dash.RoomForTest("gauge:CpuClock", 4, 0);
+            bool home = true; foreach (var kv in back) if (kv.Value != start[kv.Key]) home = false;
+            Check(home, "moving back to where it started puts everything back");
+            var small = dash.RoomForTest("gauge:CpuClock", 0, 0);
+            Check(small["gauge:CpuLoad"] == new Point(1, 0) && small["gauge:MemLoad"] == new Point(3, 0) && small["chart:cpu"] == start["chart:cpu"],
+                "a small tile put first: the row slides right into the empty cell, the rows below stay");
+            var preview = dash.RoomForTest("chart:mem", 0, 0);
+            dash.DropForTest("chart:mem", "g1", 0, 0);
+            var after = dash.CellsForTest(); bool same = true; string diff = "";
+            foreach (var kv in preview) if (after[kv.Key] != kv.Value) { same = false; diff += kv.Key + " " + kv.Value + "→" + after[kv.Key] + " "; }
+            Check(same, "letting go puts every tile where the preview showed it " + diff);
         }
 
         static void ScaleTests()

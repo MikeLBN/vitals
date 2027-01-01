@@ -166,9 +166,8 @@ namespace Vitals
         // mouse rests on one spot for a moment, and only the ones in the way move (down)
         Tile drag; Point downAt; bool dragging; PointF dragOffset; Tile downTile;
         int dropCol, dropRow;
-        bool makingRoom;
         float gridTop;
-        readonly Timer dwellTimer = new Timer { Interval = 280 };
+        readonly Timer dwellTimer = new Timer { Interval = 90 };
         readonly Timer lhmTimer = new Timer { Interval = 5000 };
         volatile string lhmOffer;           // Libre Hardware Monitor isn't running, but its file is known: the banner offers to open it
         volatile bool lhmLooking, lhmSeen;
@@ -178,7 +177,7 @@ namespace Vitals
         {
             hub = h;
             animTimer.Tick += delegate { Animate(); };
-            dwellTimer.Tick += delegate { dwellTimer.Stop(); if (dragging) { makingRoom = true; Preview(); } };
+            dwellTimer.Tick += delegate { dwellTimer.Stop(); if (dragging) Preview(); };
             lhmTimer.Tick += delegate { LookForLhm(); };
             if (!hub.IsRemote) { lhmTimer.Start(); LookForLhm(); }
             hoverTimer.Tick += delegate
@@ -357,7 +356,7 @@ namespace Vitals
             for (int si = 0; si < sections.Count; si++)
             {
                 var sc = sections[si];
-                int rows = sc.Rows + (dragging && !sc.Collapsed ? 1 : 0);     // while dragging, a free row under each part
+                int rows = sc.Rows;     // nothing moves when a drag starts; a drop below the last row still adds one
                 float h = rows > 0 ? rows * (cellH + gap) : 0;
                 if (sc.Id.Length == 0)
                 {
@@ -495,7 +494,10 @@ namespace Vitals
         }
 
         /// <summary>Where the tiles of <paramref name="sc"/> go when <paramref name="moving"/> is put at col,row with the given
-        /// size: tiles in the way move straight down until they fit, everything else stays where it is.</summary>
+        /// size, like the Windows 8 Start screen: tiles that aren't in the way stay; a tile in the way slides along in reading
+        /// order (to the right, then to the next row) to the first place that's free, which may be an empty space left there,
+        /// and pushes the ones after it the same way. Always worked out from where the tiles were when the drag began, so the
+        /// preview and the drop are the same, and moving back puts everything back.</summary>
         Dictionary<Tile, Point> MakeRoom(Section sc, Tile moving, int col, int row, int w, int h)
         {
             var used = new List<bool[]>();
@@ -505,10 +507,16 @@ namespace Vitals
             var others = new List<Tile>(sc.Tiles);
             others.Remove(moving);
             others.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Col.CompareTo(b.Col));
+            // a group keeps its width: tiles wrap inside it (the part outside groups uses the whole width)
+            int width = sc.Id.Length == 0 ? cols : Math.Min(cols, Math.Max(Math.Max(sc.Span, col + w), 1));
             foreach (var o in others)
             {
-                int c = Math.Min(o.Col, Math.Max(0, cols - o.W)), r = o.Row;
-                while (!Free(used, r, c, o.W, o.H)) r++;
+                int c = Math.Min(o.Col, Math.Max(0, width - o.W)), r = o.Row;
+                while (!Free(used, r, c, o.W, o.H))
+                {
+                    c++;
+                    if (c + o.W > Math.Max(width, o.W)) { c = 0; r++; }
+                }
                 Mark(used, c, r, o.W, o.H);
                 place[o] = new Point(c, r);
             }
@@ -574,7 +582,7 @@ namespace Vitals
         /// <summary>While dragging: the others slide to where they'd go (or back, when the spot changes).</summary>
         void Preview()
         {
-            Dictionary<Tile, Point> place = makingRoom && drag != null && dropSection != null && !dropAppend
+            Dictionary<Tile, Point> place = drag != null && dropSection != null && !dropAppend
                 ? MakeRoom(dropSection, drag, dropCol, dropRow, drag.W, drag.H) : null;
             foreach (var t in tiles)
             {
@@ -775,8 +783,8 @@ namespace Vitals
                 {
                     dragging = true; drag = downTile; Close(); open = null; openT = 0; hover = null;
                     dragOffset = new PointF(downAt.X - drag.R.X, downAt.Y + scroll - drag.R.Y);
-                    dropCol = drag.Col; dropRow = drag.Row; dropSection = drag.S; dropAppend = false; makingRoom = false;
-                    Position(false);      // a free row appears under each part while dragging (the parts below slide down)
+                    dropCol = drag.Col; dropRow = drag.Row; dropSection = drag.S; dropAppend = false;
+                    Position(false);
                 }
                 if (dragging) { MoveDragged(e.Location); Invalidate(); return; }
             }
@@ -914,7 +922,10 @@ namespace Vitals
             {
                 // the cell under the dragged tile's top-left corner, snapped to the grid
                 float x = p.X - dragOffset.X - pad - sc.X0 * (cellW + gap), y = p.Y + scroll - dragOffset.Y - sc.GridTop;
-                c = (int)Math.Round(x / (cellW + gap)); r = (int)Math.Round(y / (cellH + gap));
+                float fc = x / (cellW + gap), fr = y / (cellH + gap);
+                c = (int)Math.Round(fc); r = (int)Math.Round(fr);
+                // a little stickiness at cell borders, so the spot doesn't flicker between two cells
+                if (sc == dropSection && !dropAppend && Math.Abs(fc - dropCol) < 0.65f && Math.Abs(fr - dropRow) < 0.65f) { c = dropCol; r = dropRow; }
                 c = Math.Max(0, Math.Min(c, cols - sc.X0 - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
             }
             // scroll when dragging near the top or bottom edge
@@ -922,8 +933,7 @@ namespace Vitals
             else if (p.Y < Theme.F(40) && scroll > 0) { scroll = Math.Max(0, scroll - Theme.F(24)); Invalidate(); }
             if (sc == dropSection && append == dropAppend && c == dropCol && r == dropRow) return;
             dropSection = sc; dropAppend = append; dropCol = c; dropRow = r;
-            // a new spot: the others go back to their places until the mouse rests here for a moment
-            if (makingRoom) { makingRoom = false; Preview(); }
+            // a new spot: the others slide straight from where they are now to where they'd go (no trip home in between)
             dwellTimer.Stop(); dwellTimer.Start();
         }
 
@@ -931,7 +941,7 @@ namespace Vitals
         {
             dwellTimer.Stop();
             var t = drag;
-            dragging = false; drag = null; makingRoom = false;
+            dragging = false; drag = null;
             if (t == null) return;
             t.D = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, t.R.Width, t.R.Height);   // slides from the mouse into place
             if (drop && dropSection != null && (dropSection != t.S || dropAppend || dropCol != t.Col || dropRow != t.Row))
@@ -2609,6 +2619,17 @@ namespace Vitals
         }
 
         /// <summary>For the tests: whether Add tile offers the key (not grayed out), as the menu decides.</summary>
+        /// <summary>Where each tile of the moving tile's group would go if it were dropped at col,row: "key" → cell.</summary>
+        public Dictionary<string, Point> RoomForTest(string key, int col, int row)
+        {
+            var t = tiles.Find(x => x.Key == key);
+            var place = MakeRoom(t.S, t, col, row, t.W, t.H);
+            var d = new Dictionary<string, Point>();
+            foreach (var kv in place) d[kv.Key.Key] = kv.Value;
+            return d;
+        }
+        public Dictionary<string, Point> CellsForTest() { var d = new Dictionary<string, Point>(); foreach (var t in tiles) d[t.Key] = new Point(t.Col, t.Row); return d; }
+        public Point SizeForTest(string key) { var t = tiles.Find(x => x.Key == key); return new Point(t.W, t.H); }
         public static List<KeyValuePair<string, double[]>> TopForTest(Hub h, bool byMem) { return CardTile.TopGroups(h, "", byMem); }
         public bool AddableForTest(string key) { var t = Make(key + "|s"); return t != null && t.Available(hub); }
         public void AddForTest(string key) { layoutVersion = -1; DoLayout(); AddTile(key); layoutVersion = -1; DoLayout(); }
