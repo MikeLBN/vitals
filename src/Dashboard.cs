@@ -169,12 +169,18 @@ namespace Vitals
         bool makingRoom;
         float gridTop;
         readonly Timer dwellTimer = new Timer { Interval = 280 };
+        readonly Timer lhmTimer = new Timer { Interval = 5000 };
+        volatile string lhmOffer;           // Libre Hardware Monitor isn't running, but its file is known: the banner offers to open it
+        volatile bool lhmLooking, lhmSeen;
+        RectangleF lhmButton = RectangleF.Empty;
 
         public Dashboard(Hub h)
         {
             hub = h;
             animTimer.Tick += delegate { Animate(); };
             dwellTimer.Tick += delegate { dwellTimer.Stop(); if (dragging) { makingRoom = true; Preview(); } };
+            lhmTimer.Tick += delegate { LookForLhm(); };
+            if (!hub.IsRemote) { lhmTimer.Start(); LookForLhm(); }
             hoverTimer.Tick += delegate
             {
                 hoverTimer.Stop();
@@ -968,6 +974,11 @@ namespace Vitals
                     var s = downTile.Target(hub);
                     if (s != null && SensorClicked != null) SensorClicked(s);
                 }
+                else if (!lhmButton.IsEmpty && lhmOffer != null && lhmButton.Contains(new PointF(e.X, e.Y + scroll)))
+                {
+                    string exe = lhmOffer;
+                    System.Threading.ThreadPool.QueueUserWorkItem(_ => LhmUpdate.Open(exe));    // Windows may ask for permission; a cancel stays quiet
+                }
                 else if (banner.Contains(new PointF(e.X, e.Y + scroll)) && SetupClicked != null) SetupClicked(this, EventArgs.Empty);
                 downTile = null;
             }
@@ -1291,6 +1302,42 @@ namespace Vitals
             }
         }
 
+        /// <summary>Whether Libre Hardware Monitor runs on this PC; remembers where it lives, and offers to open it when it doesn't run.</summary>
+        void LookForLhm()
+        {
+            if (snapshot || hub.IsRemote || !hub.Cfg.lhmEnabled || lhmLooking) return;
+            bool missing = !hub.SourceConnected;
+            if (!missing && lhmSeen) { if (lhmOffer != null) { lhmOffer = null; Invalidate(); } return; }
+            lhmLooking = true;
+            string remembered = hub.Cfg.lhmExe;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                LhmInstall li = null;
+                try { li = LhmUpdate.Find(string.IsNullOrEmpty(remembered) ? null : remembered); } catch { }
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        lhmLooking = false;
+                        if (hub.SourceConnected) lhmSeen = true;     // data comes: look again only once it stops
+                        string offer = null;
+                        if (li != null && li.Pid != 0)
+                        {
+                            lhmSeen = true;
+                            if (!string.Equals(li.Exe, hub.Cfg.lhmExe, StringComparison.OrdinalIgnoreCase)) { hub.Cfg.lhmExe = li.Exe; if (LayoutChanged != null) LayoutChanged(this, EventArgs.Empty); }
+                        }
+                        else if (li != null && !hub.SourceConnected) offer = li.Exe;
+                        if (offer != lhmOffer) { lhmOffer = offer; Invalidate(); }
+                    }));
+                }
+                catch { lhmLooking = false; }
+            });
+        }
+
+        /// <summary>For the tests and pictures: the banner as when Libre Hardware Monitor isn't running.</summary>
+        public void OfferLhmForTest(string exe) { lhmOffer = exe; Invalidate(); }
+        public bool OffersLhmForTest { get { return lhmOffer != null && !lhmButton.IsEmpty; } }
+
         void PaintBanner(Graphics g)
         {
             var R = banner;
@@ -1302,13 +1349,29 @@ namespace Vitals
                 head = "Can't read " + hub.Remote.Host + " right now.";
                 sub = hub.SourceError ?? "Trying again every few seconds.";
             }
+            else if (lhmOffer != null)
+            {
+                head = "Libre Hardware Monitor isn't running.";
+                sub = "Temperatures, fans and power are missing.";
+            }
             else
             {
                 head = "Libre Hardware Monitor isn't sending data, so temperatures, fans and power are missing.";
                 sub = "Start it and turn on Options › Remote Web Server › Run.";
             }
-            Draw.TextFit(g, head, Theme.Bold(13.5f), Theme.Text, R.X + Theme.F(38), R.Y + Theme.F(13), R.Width - Theme.F(60), 0);
-            Draw.TextFit(g, sub, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(38), R.Y + Theme.F(36), R.Width - Theme.F(60), 0);
+            float textW = R.Width - Theme.F(60);
+            lhmButton = RectangleF.Empty;
+            if (lhmOffer != null && !hub.IsRemote)
+            {
+                var bf = Theme.Bold(12.5f); string bt = "Open";
+                float bw = Draw.Measure(g, bt, bf).Width + Theme.F(36), bh = Theme.F(32);
+                lhmButton = new RectangleF(R.Right - Theme.F(16) - bw, R.Y + (R.Height - bh) / 2, bw, bh);
+                Draw.FillRound(g, lhmButton, Theme.F(5), Theme.Accent);
+                Draw.Text(g, bt, bf, Theme.OnAccent, lhmButton.X + bw / 2, lhmButton.Y + (bh - Draw.Measure(g, bt, bf).Height) / 2, 1);
+                textW = lhmButton.X - R.X - Theme.F(50);
+            }
+            Draw.TextFit(g, head, Theme.Bold(13.5f), Theme.Text, R.X + Theme.F(38), R.Y + Theme.F(13), textW, 0);
+            Draw.TextFit(g, sub, Theme.Font(12.5f), Theme.Text2, R.X + Theme.F(38), R.Y + Theme.F(36), textW, 0);
         }
 
         // ---- shared helpers ----

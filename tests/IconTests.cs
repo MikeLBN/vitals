@@ -95,6 +95,19 @@ namespace Vitals
             Check(cfg.cardOpts.Count == 0 && cfg.IndexOf("card:drives#2") < 0, "Reset layout clears the copies and their settings");
         }
 
+        /// <summary>The banner offers to open Libre Hardware Monitor when it isn't running and its file is known.</summary>
+        static void LhmOfferTests()
+        {
+            Check(!LhmUpdate.Open(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "no-such-folder", "LibreHardwareMonitor.exe")), "a file that isn't there isn't started, and nothing is shown");
+            var cfg = new Config { autoUpdateCheck = false };
+            var d = new Dashboard(new Hub(cfg)); d.Width = 1200; d.Height = 600; d.CreateControl();
+            using (var b = new Bitmap(1200, 600)) d.DrawToBitmap(b, new Rectangle(0, 0, 1200, 600));
+            Check(!d.OffersLhmForTest, "no Open button while it isn't known where it lives");
+            d.OfferLhmForTest(@"C:\Tools\LHM\LibreHardwareMonitor.exe");
+            using (var b = new Bitmap(1200, 600)) d.DrawToBitmap(b, new Rectangle(0, 0, 1200, 600));
+            Check(d.OffersLhmForTest, "an Open button once it is");
+        }
+
         static void UserTileTests()
         {
             // on this PC: Add tile offers Users before any session was read, and once added the tile shows and fills

@@ -67,6 +67,7 @@ namespace Vitals
             Section("Fluent UI System Icons"); IconTests();
             Section("Users signed in"); UserTests(); UserTileTests();
             Section("Card settings and copies"); CardTests();
+            Section("Opening Libre Hardware Monitor"); LhmOfferTests();
             Section("Settings saved and loaded"); ConfigRoundTripTests();
             Console.WriteLine();
             Console.WriteLine(passed + " passed, " + failed + " failed");

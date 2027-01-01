@@ -466,6 +466,19 @@ namespace Vitals
             }
         }
 
+        /// <summary>Starts Libre Hardware Monitor from where it was seen. False when Windows' permission prompt was cancelled or it failed.</summary>
+        public static bool Open(string exe)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
+                var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
+                if (p != null) p.Dispose();
+                return true;
+            }
+            catch { return false; }     // the prompt was cancelled: nothing to say
+        }
+
         static void Start(string dir)
         {
             Process.Start(new ProcessStartInfo(Path.Combine(dir, ExeName)) { UseShellExecute = true, WorkingDirectory = dir }).Dispose();
