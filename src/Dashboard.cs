@@ -219,7 +219,7 @@ namespace Vitals
         sealed class Section
         {
             public string Id = "", Name;     // "" = not in a group
-            public bool Collapsed;
+            public bool Collapsed, Below;    // Below: under the group before it, in its column
             public float T = 1;              // 1 open, 0 closed; animates between
             public RectangleF Header;
             public float HY = float.NaN;     // where the heading is drawn now: slides toward Header.Y
@@ -236,7 +236,8 @@ namespace Vitals
         // dragging a group by its heading
         Section downHeader, dragGroup;
         int groupDropIndex;                 // where it lands among the groups (0 = first group)
-        float groupGrabY;                   // mouse Y (content) minus heading Y at the start
+        float groupGrabY, groupGrabX;       // mouse (content) minus the heading's corner at the start
+        Section groupTarget; char groupMode;   // dropped next to this group: 'l' / 'r' a column before / after its column, 'a' / 'b' above / below it
 
         void DoLayout()
         {
@@ -260,6 +261,7 @@ namespace Vitals
                 sc.Name = Config.GroupName(gdef);
                 bool was = sc.Collapsed;
                 sc.Collapsed = Config.GroupCollapsed(gdef);
+                sc.Below = Config.GroupBelow(gdef);
                 if (!oldSections.ContainsKey(sc.Id)) sc.T = sc.Collapsed ? 0 : 1;
                 else if (was != sc.Collapsed) StartAnim();
                 sections.Add(sc);
@@ -343,11 +345,12 @@ namespace Vitals
         {
             // the part outside groups is full width; each group is as wide as its tiles, and groups sit side by side
             // while they fit. While a tile or a group is being dragged, every group is full width, one under the other.
-            bool stacked = dragging || dragGroup != null || (snapshot && phonePage);     // a phone: groups one under the other, full width
-            float y = gridTop, shelfY = gridTop, shelfBottom = gridTop;
-            int shelfX = 0;
-            foreach (var sc in sections)
+            bool stacked = snapshot && phonePage;     // a phone: groups one under the other, full width
+            float y = gridTop, shelfY = gridTop, shelfBottom = gridTop, colY = gridTop;
+            int shelfX = 0, colSpan = 0;
+            for (int si = 0; si < sections.Count; si++)
             {
+                var sc = sections[si];
                 int rows = sc.Rows + (dragging && !sc.Collapsed ? 1 : 0);     // while dragging, a free row under each part
                 float h = rows > 0 ? rows * (cellH + gap) : 0;
                 if (sc.Id.Length == 0)
@@ -357,17 +360,29 @@ namespace Vitals
                     sc.GridTop = y;
                     y += h * Ease(sc.T);
                     sc.Bottom = y;
-                    shelfY = shelfBottom = y; shelfX = 0;
+                    shelfY = shelfBottom = colY = y; shelfX = 0; colSpan = 0;
                     continue;
                 }
-                int span = stacked ? cols : SpanOf(sc);
-                if (shelfX > 0 && shelfX + span > cols) { shelfX = 0; shelfY = shelfBottom; }
-                sc.X0 = shelfX; sc.Span = span;
-                sc.Header = new RectangleF(pad + shelfX * (cellW + gap), shelfY, span * cellW + (span - 1) * gap, HeaderH);
-                sc.GridTop = shelfY + HeaderH + Theme.F(8);
+                // columns, left to right: a group starts one, the groups marked Below stack under it
+                bool newCol = !sc.Below || colSpan == 0 || stacked;
+                if (newCol)
+                {
+                    shelfX += colSpan;
+                    int span = cols;
+                    if (!stacked)
+                    {
+                        span = SpanOf(sc);
+                        for (int j = si + 1; j < sections.Count && sections[j].Below; j++) span = Math.Max(span, SpanOf(sections[j]));
+                    }
+                    if (shelfX > 0 && shelfX + span > cols) { shelfX = 0; shelfY = shelfBottom; }     // no room: the next row of columns
+                    colSpan = span; colY = shelfY;
+                }
+                sc.X0 = shelfX; sc.Span = colSpan;
+                sc.Header = new RectangleF(pad + shelfX * (cellW + gap), colY, colSpan * cellW + (colSpan - 1) * gap, HeaderH);
+                sc.GridTop = colY + HeaderH + Theme.F(8);
                 sc.Bottom = sc.GridTop + h * Ease(sc.T);
-                shelfBottom = Math.Max(shelfBottom, sc.Bottom + Theme.F(10));
-                shelfX += span;
+                colY = sc.Bottom + Theme.F(10);
+                shelfBottom = Math.Max(shelfBottom, colY);
                 y = shelfBottom;
             }
             contentHeight = Math.Max(y, shelfBottom) + pad;
@@ -585,7 +600,7 @@ namespace Vitals
             var g = hub.Cfg.groups;
             int i = g.FindIndex(x => Config.GroupId(x) == sc.Id);
             if (i < 0) return;
-            g[i] = Config.Group(sc.Id, sc.Name, collapsed);
+            g[i] = Config.Group(sc.Id, sc.Name, collapsed, Config.GroupBelow(g[i]));
             if (collapsed && open != null && open.S == sc) { open = null; openT = 0; }
             Changed();
             StartAnim();
@@ -597,7 +612,7 @@ namespace Vitals
             if (name == null) return;
             var g = hub.Cfg.groups;
             int i = g.FindIndex(x => Config.GroupId(x) == sc.Id);
-            if (i >= 0) { g[i] = Config.Group(sc.Id, name.Length == 0 ? sc.Name : name, sc.Collapsed); Changed(); }
+            if (i >= 0) { g[i] = Config.Group(sc.Id, name.Length == 0 ? sc.Name : name, sc.Collapsed, Config.GroupBelow(g[i])); Changed(); }
         }
 
         void MoveGroup(Section sc, int by)
@@ -743,9 +758,8 @@ namespace Vitals
                 if (dragGroup == null && (Math.Abs(e.X - downAt.X) > Theme.F(6) || Math.Abs(e.Y - downAt.Y) > Theme.F(6)))
                 {
                     dragGroup = downHeader; Close(); open = null; openT = 0; hover = null;
-                    Position(false);      // groups are full width while one is moved
-                    groupGrabY = Theme.F(16);
-                    groupDropIndex = sections.IndexOf(dragGroup) - 1;
+                    groupGrabX = downAt.X - dragGroup.Header.X; groupGrabY = downAt.Y + scroll - dragGroup.Header.Y;
+                    groupDropIndex = -1; groupTarget = null;
                 }
                 if (dragGroup != null) { MoveGroupDrag(e.Location); Invalidate(); return; }
             }
@@ -783,19 +797,65 @@ namespace Vitals
 
         void MoveGroupDrag(Point p)
         {
-            // the place among the other groups whose middle the dragged heading has passed
-            float y = p.Y + scroll - groupGrabY;
-            int idx = 0;
-            for (int i = 1; i < sections.Count; i++)
+            // the group under the mouse, and which side of it: beside it (a column before or after) or above / below it
+            float x = p.X, y = p.Y + scroll;
+            Section best = null; float bestD = float.MaxValue;
+            foreach (var sc in sections)
             {
-                var sc = sections[i];
-                if (sc == dragGroup) continue;
-                float mid = (sc.Header.Y + sc.Bottom) / 2;
-                if (y > mid) idx++;
+                if (sc.Id.Length == 0 || sc == dragGroup) continue;
+                var r = new RectangleF(sc.Header.X, sc.Header.Y, sc.Header.Width, Math.Max(sc.Bottom, sc.Header.Bottom) - sc.Header.Y);
+                float dx = x < r.Left ? r.Left - x : x > r.Right ? x - r.Right : 0, dy = y < r.Top ? r.Top - y : y > r.Bottom ? y - r.Bottom : 0;
+                float d = dx * dx + dy * dy;
+                if (d < bestD) { bestD = d; best = sc; }
+            }
+            groupTarget = best;
+            if (best != null)
+            {
+                var r = best.Header; float bottom = Math.Max(best.Bottom, r.Bottom), edge = Math.Min(Theme.F(60), r.Width / 4);
+                if (x < r.Left + edge) groupMode = 'l';
+                else if (x > r.Right - edge) groupMode = 'r';
+                else groupMode = y < (r.Top + bottom) / 2 ? 'a' : 'b';
             }
             if (p.Y > VH - Theme.F(40) && scroll < contentHeight - VH) scroll = Math.Min(contentHeight - VH, scroll + Theme.F(24));
             else if (p.Y < Theme.F(40) && scroll > 0) scroll = Math.Max(0, scroll - Theme.F(24));
-            groupDropIndex = idx;
+        }
+
+        /// <summary>The groups as columns, left to right, each a list of group ids from top to bottom.</summary>
+        List<List<string>> GroupColumns()
+        {
+            var cols2 = new List<List<string>>();
+            foreach (var g in hub.Cfg.groups)
+            {
+                if (cols2.Count == 0 || !Config.GroupBelow(g)) cols2.Add(new List<string>());
+                cols2[cols2.Count - 1].Add(Config.GroupId(g));
+            }
+            return cols2;
+        }
+
+        /// <summary>Puts a group beside ('l' / 'r') or above / below ('a' / 'b') another one, and writes the new order and columns.</summary>
+        bool PlaceGroup(string id, string target, char mode)
+        {
+            if (id == target) return false;
+            var g = hub.Cfg.groups;
+            var byId = new Dictionary<string, string>();
+            foreach (var x in g) byId[Config.GroupId(x)] = x;
+            if (!byId.ContainsKey(id) || !byId.ContainsKey(target)) return false;
+            string before = string.Join(";", g.ToArray());
+            var colsList = GroupColumns();
+            foreach (var c in colsList) c.Remove(id);
+            colsList.RemoveAll(c => c.Count == 0);
+            int ci = colsList.FindIndex(c => c.Contains(target));
+            if (mode == 'l') colsList.Insert(ci, new List<string> { id });
+            else if (mode == 'r') colsList.Insert(ci + 1, new List<string> { id });
+            else { int ri = colsList[ci].IndexOf(target); colsList[ci].Insert(mode == 'a' ? ri : ri + 1, id); }
+            g.Clear();
+            foreach (var c in colsList)
+                for (int i = 0; i < c.Count; i++)
+                {
+                    var d = byId[c[i]];
+                    g.Add(Config.Group(c[i], Config.GroupName(d), Config.GroupCollapsed(d), i > 0));
+                }
+            return string.Join(";", g.ToArray()) != before;
         }
 
         void EndGroupDrag(bool drop)
@@ -805,12 +865,15 @@ namespace Vitals
             if (sc == null) return;
             var g = hub.Cfg.groups;
             int from = g.FindIndex(x => Config.GroupId(x) == sc.Id);
-            if (drop && from >= 0 && groupDropIndex != from)
+            if (drop && groupTarget != null) { if (PlaceGroup(sc.Id, groupTarget.Id, groupMode)) Changed(); }
+            else if (drop && from >= 0 && groupDropIndex >= 0 && groupDropIndex != from)
             {
+                // by position in the order only (a column of its own)
                 var item = g[from]; g.RemoveAt(from);
-                g.Insert(Math.Max(0, Math.Min(groupDropIndex, g.Count)), item);
+                g.Insert(Math.Max(0, Math.Min(groupDropIndex, g.Count)), Config.Group(Config.GroupId(item), Config.GroupName(item), Config.GroupCollapsed(item)));
                 Changed();
             }
+            groupTarget = null;
             Position(false);
             Invalidate();
         }
@@ -823,28 +886,30 @@ namespace Vitals
         }
 
         /// <summary>The part of the dashboard at a height (content coordinates).</summary>
-        Section SectionAt(float y)
+        Section SectionAt(float x, float y)
         {
-            Section best = sections[0];
+            Section best = sections[0]; float bestTop = float.MinValue;
+            int c = (int)Math.Floor((x - pad) / (cellW + gap));
             foreach (var sc in sections)
             {
+                if (sc.Id.Length > 0 && (c < sc.X0 || c >= sc.X0 + sc.Span)) continue;     // another column
                 float top = sc.Header.IsEmpty ? sc.GridTop : sc.Header.Y;
-                if (y >= top - Theme.F(6)) best = sc;
+                if (y >= top - Theme.F(6) && top >= bestTop) { best = sc; bestTop = top; }
             }
             return best;
         }
 
         void MoveDragged(Point p)
         {
-            var sc = SectionAt(p.Y + scroll);
+            var sc = SectionAt(p.X, p.Y + scroll);
             bool append = sc.Collapsed || sc.T < 0.5f;
             int c = 0, r = 0;
             if (!append)
             {
                 // the cell under the dragged tile's top-left corner, snapped to the grid
-                float x = p.X - dragOffset.X - pad, y = p.Y + scroll - dragOffset.Y - sc.GridTop;
+                float x = p.X - dragOffset.X - pad - sc.X0 * (cellW + gap), y = p.Y + scroll - dragOffset.Y - sc.GridTop;
                 c = (int)Math.Round(x / (cellW + gap)); r = (int)Math.Round(y / (cellH + gap));
-                c = Math.Max(0, Math.Min(c, cols - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
+                c = Math.Max(0, Math.Min(c, cols - sc.X0 - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
             }
             // scroll when dragging near the top or bottom edge
             if (p.Y > VH - Theme.F(40) && scroll < contentHeight - VH) { scroll = Math.Min(contentHeight - VH, scroll + Theme.F(24)); Invalidate(); }
@@ -1139,15 +1204,20 @@ namespace Vitals
             }
             if (dragGroup != null)
             {
-                // where the group lands: a line between the others
-                var others = new List<Section>();
-                for (int i = 1; i < sections.Count; i++) if (sections[i] != dragGroup) others.Add(sections[i]);
-                float ly = others.Count == 0 ? dragGroup.Header.Y : groupDropIndex < others.Count ? others[groupDropIndex].Header.Y - Theme.F(6) : others[others.Count - 1].Bottom + Theme.F(2);
-                Draw.FillRound(g, new RectangleF(pad, ly - Theme.F(2), VW - pad * 2, Theme.F(4)), Theme.F(2), Theme.Accent);
+                // where the group lands: a line beside, above or below the group it goes next to
+                if (groupTarget != null)
+                {
+                    var tr = groupTarget.Header; float tb = Math.Max(groupTarget.Bottom, tr.Bottom), w4 = Theme.F(4);
+                    RectangleF line = groupMode == 'l' ? new RectangleF(tr.Left - gap / 2 - w4 / 2, tr.Top, w4, tb - tr.Top)
+                        : groupMode == 'r' ? new RectangleF(tr.Right + gap / 2 - w4 / 2, tr.Top, w4, tb - tr.Top)
+                        : groupMode == 'a' ? new RectangleF(tr.Left, tr.Top - Theme.F(7), tr.Width, w4)
+                        : new RectangleF(tr.Left, tb + Theme.F(2), tr.Width, w4);
+                    Draw.FillRound(g, line, Theme.F(2), Theme.Accent);
+                }
                 // the group itself follows the mouse, heading and tiles
-                float dy = mouse.Y + scroll - groupGrabY - dragGroup.Header.Y;
+                float dy = mouse.Y + scroll - groupGrabY - dragGroup.Header.Y, dx = mouse.X - groupGrabX - dragGroup.Header.X;
                 var st3 = g.Save();
-                g.TranslateTransform(0, dy);
+                g.TranslateTransform(dx, dy);
                 var body = new RectangleF(dragGroup.Header.X - Theme.F(6), dragGroup.Header.Y - Theme.F(4), dragGroup.Header.Width + Theme.F(12), Math.Max(dragGroup.Header.Height, dragGroup.Bottom - dragGroup.Header.Y) + Theme.F(8));
                 Shadow(g, body);
                 Draw.FillRound(g, body, Theme.F(8), Theme.Bg);
@@ -2495,9 +2565,24 @@ namespace Vitals
         /// <summary>What dragging a group's heading to a new place does, for the tests.</summary>
         public void MoveGroupForTest(string group, int index)
         {
-            dragGroup = sections.Find(x => x.Id == group); groupDropIndex = index;
+            dragGroup = sections.Find(x => x.Id == group); groupDropIndex = index; groupTarget = null;
             EndGroupDrag(true);
             layoutVersion = -1; DoLayout();
+        }
+        /// <summary>Dragging a group's heading next to another group: 'l' / 'r' beside it, 'a' / 'b' above / below it.</summary>
+        public void PlaceGroupForTest(string group, string target, char mode)
+        {
+            dragGroup = sections.Find(x => x.Id == group); groupTarget = sections.Find(x => x.Id == target); groupMode = mode;
+            EndGroupDrag(true);
+            layoutVersion = -1; DoLayout();
+        }
+        public float GroupBottomForTest(string group) { var sc = sections.Find(x => x.Id == group); return sc == null ? 0 : sc.Bottom; }
+        public RectangleF GroupHeaderForTest(string group) { var sc = sections.Find(x => x.Id == group); return sc == null ? RectangleF.Empty : sc.Header; }
+        /// <summary>Where the mouse would drop a dragged group, for the tests: "target:mode".</summary>
+        public string GroupDropForTest(string group, PointF at)
+        {
+            dragGroup = sections.Find(x => x.Id == group); MoveGroupDrag(Point.Round(new PointF(at.X, at.Y - scroll)));
+            string r = groupTarget == null ? "" : groupTarget.Id + ":" + groupMode; dragGroup = null; groupTarget = null; return r;
         }
 
         public void RemoveTileForTest(string key) { foreach (var t in tiles) if (t.Key == key) { Save(new Dictionary<Tile, Point>(), null, null, 's', t); break; } layoutVersion = -1; DoLayout(); }

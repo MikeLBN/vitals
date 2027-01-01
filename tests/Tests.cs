@@ -59,6 +59,7 @@ namespace Vitals
             Section("Sensors page: what the dashboard shows"); ShownTests();
             Section("Each reading shown once"); OnceTests();
             Section("Groups side by side, scaling to the window"); ScaleTests();
+            Section("Groups in columns, like the Windows 8 Start screen"); ColumnTests();
             Section("Minimize to tray, Dash mode"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
@@ -998,6 +999,36 @@ namespace Vitals
             var dash2 = new Dashboard(hub2); dash2.Placed(1400);
             Check(dash2.GaugeSubForTest("gauge:CpuLoad", false).Contains("GHz"), "on its own, the CPU gauge still shows the clock");
             Check(dash2.GaugeSubForTest("gauge:MemLoad", false) == null, "(no memory gauge on that dashboard)");
+        }
+
+        static void ColumnTests()
+        {
+            var cfg = new Config();
+            cfg.groups.Add(Config.Group("g1", "Temps", false));
+            cfg.groups.Add(Config.Group("g2", "Power", false));
+            cfg.groups.Add(Config.Group("g3", "Disks", false));
+            cfg.tiles.AddRange(new[] { "gauge:CpuTemp|s|0,0|g1", "gauge:GpuLoad|s|1,0|g1", "chart:cpu|b|0,1|g1", "gauge:CpuPower|s|0,0|g2", "gauge:MemLoad|s|0,0|g3" });
+            var hub = new Hub(cfg); hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub); dash.Placed(1400);
+            Func<string, int[]> H = id => Array.ConvertAll(dash.HeaderForTest(id).Split(','), int.Parse);
+            var a = H("g1"); var b = H("g2"); var c = H("g3");
+            Check(a[1] == b[1] && b[1] == c[1] && a[0] < b[0] && b[0] < c[0], "an old layout stays as it was: three groups in a row");
+            dash.PlaceGroupForTest("g3", "g2", 'b');
+            b = H("g2"); c = H("g3");
+            Check(c[0] == b[0] && c[1] > b[1], "dropped below a group, it goes under it in the same column: " + string.Join(",", Array.ConvertAll(b, x => x.ToString())) + " and " + string.Join(",", Array.ConvertAll(c, x => x.ToString())));
+            Check(c[1] < H("g1")[1] + dash.GroupBottomForTest("g1") - H("g1")[1], "filling the room beside the tall group");
+            Check(Config.GroupBelow(cfg.groups[2]) && !Config.GroupBelow(cfg.groups[1]), "and the settings say so: " + string.Join(" ; ", cfg.groups.ToArray()));
+            dash.PlaceGroupForTest("g1", "g3", 'r');
+            a = H("g1"); b = H("g2");
+            Check(a[0] > b[0] && a[1] == b[1], "dropped beside a group, it gets a column of its own there");
+            var copy = new Config(); copy.ApplyLayoutJson(cfg.LayoutJson());
+            Check(string.Join(";", copy.groups.ToArray()) == string.Join(";", cfg.groups.ToArray()), "the columns go with an exported layout");
+            var r = dash.GroupHeaderForTest("g2");
+            Check(dash.GroupDropForTest("g1", new PointF(r.Left + 4, r.Y + 30)) == "g2:l" && dash.GroupDropForTest("g1", new PointF(r.X + r.Width / 2, dash.GroupBottomForTest("g2") - 4)) == "g2:b",
+                "the mouse picks the side: near the left edge a column before it, low in the middle below it");
+            dash.Placed(600);
+            a = H("g1"); b = H("g2");
+            Check(a[1] != b[1] || a[0] != b[0], "a narrow window wraps columns it can't fit");
         }
 
         static void ScaleTests()

@@ -253,7 +253,10 @@ namespace Vitals
         public static string GroupId(string g) { return g.Split('|')[0]; }
         public static string GroupName(string g) { var p = g.Split('|'); return p.Length > 1 ? p[1] : "Group"; }
         public static bool GroupCollapsed(string g) { var p = g.Split('|'); return p.Length > 2 && p[2] == "1"; }
-        public static string Group(string id, string name, bool collapsed) { return id + "|" + (name ?? "").Replace("|", "/").Trim() + "|" + (collapsed ? "1" : "0"); }
+        public static string Group(string id, string name, bool collapsed) { return Group(id, name, collapsed, false); }
+        /// <summary>below: the group sits under the one before it, in the same column (like the Windows 8 Start screen); otherwise it starts a column.</summary>
+        public static string Group(string id, string name, bool collapsed, bool below) { return id + "|" + (name ?? "").Replace("|", "/").Trim() + "|" + (collapsed ? "1" : "0") + (below ? "|b" : ""); }
+        public static bool GroupBelow(string g) { var p = g.Split('|'); return p.Length > 3 && p[3] == "b"; }
 
         public string NewGroup(string name)
         {
