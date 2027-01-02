@@ -62,6 +62,7 @@ namespace Vitals
             Section("Groups side by side, scaling to the window"); ScaleTests();
             Section("Groups in columns, like the Windows 8 Start screen"); ColumnTests();
             Section("Widening a group by dragging past its edge"); WidenTests();
+            Section("Groups only as wide as their tiles"); FitTests();
             Section("Minimize to tray, Dash mode"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
@@ -1129,6 +1130,30 @@ namespace Vitals
             Check(dash.CellsForTest()["gauge:CpuLoad"] == new Point(0, 0), "Esc puts it back");
             dash.Placed(700);
             Check(H("g2")[1] > H("g1")[1], "a window too narrow for both moves the second group to the next row");
+        }
+
+        static void FitTests()
+        {
+            var cfg = new Config();
+            cfg.groups.Add(Config.Group("g1", "A rather long name for one tile", false));
+            cfg.groups.Add(Config.Group("g2", "Four", false));
+            cfg.groups.Add(Config.Group("g3", "One under", false, true));
+            cfg.groups.Add(Config.Group("g4", "Right", false));
+            cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s|0,0|g1", "gauge:CpuTemp|s|0,0|g2", "gauge:CpuClock|s|1,0|g2", "gauge:CpuPower|s|2,0|g2", "gauge:MemLoad|s|3,0|g2",
+                "gauge:GpuLoad|s|2,0|g3", "gauge:GpuPower|s|0,0|g4" });
+            var hub = new Hub(cfg); hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub); dash.Width = 1600; dash.Height = 900; dash.CreateControl(); dash.Placed(1600);
+            Func<string, int[]> H = id => Array.ConvertAll(dash.HeaderForTest(id).Split(','), int.Parse);
+            int[] g1 = H("g1"), g2 = H("g2"), g3 = H("g3"), g4 = H("g4");
+            Check(Math.Abs(g1[2] - g2[2] / 4) < 20, "a one-tile group with a long name is one tile wide: " + g1[2] + " of " + g2[2]);
+            Check(g3[0] == g2[0] && g3[2] < g2[2] / 2, "a group stacked under a wider one keeps its own width: " + g3[2] + " under " + g2[2]);
+            Check(g4[0] > g2[0] + g2[2], "the next column starts after the widest group in the column");
+            Check(Math.Abs(dash.TileRectForTest("gauge:GpuLoad").X - g3[0]) < 2, "empty columns at a group's left edge don't count: its tile starts at the group's edge");
+            string at = dash.DragForTest("gauge:GpuPower", (g3[0] + g3[2] - 24) / (float)(g2[2] / 4.0) + 0.2f, "g3", 0);
+            Check(at.StartsWith("g3:"), "a tile just past a narrow stacked group's edge widens that group: " + at);
+            dash.EndDragForTest(true);
+            var cells = dash.CellsForTest();
+            Check(cells["gauge:GpuLoad"] == new Point(0, 0) && cells["gauge:GpuPower"] == new Point(1, 0), "and the saved columns start at 0: " + cells["gauge:GpuLoad"] + " " + cells["gauge:GpuPower"]);
         }
 
         static void ScaleTests()

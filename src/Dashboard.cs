@@ -239,6 +239,7 @@ namespace Vitals
             public int Rows;
             public int X0, Span;             // its first column and how many columns it's wide (as wide as its tiles)
             public int PreviewSpan;          // while a tile is dragged into it: how wide it would be
+            public int Shift, PreviewShift = -1;   // empty columns at its left edge, which don't count (its tiles are drawn that much to the left)
             public readonly List<Tile> Tiles = new List<Tile>();
         }
 
@@ -368,7 +369,7 @@ namespace Vitals
                 float h = rows > 0 ? rows * (cellH + gap) : 0;
                 if (sc.Id.Length == 0)
                 {
-                    sc.X0 = 0; sc.Span = cols;
+                    sc.X0 = 0; sc.Span = cols; sc.Shift = 0;
                     sc.Header = RectangleF.Empty;
                     sc.GridTop = y;
                     y += h * Ease(sc.T);
@@ -390,8 +391,10 @@ namespace Vitals
                     if (shelfX > 0 && shelfX + span > cols) { shelfX = 0; shelfY = shelfBottom; }     // no room: the next row of columns
                     colSpan = span; colY = shelfY;
                 }
-                sc.X0 = shelfX; sc.Span = colSpan;
-                sc.Header = new RectangleF(pad + shelfX * (cellW + gap), colY, colSpan * cellW + (colSpan - 1) * gap, HeaderH);
+                int own = stacked ? cols : Math.Min(colSpan, SpanOf(sc));      // stacked groups keep their own width; the column is the widest
+                sc.X0 = shelfX; sc.Span = own;
+                sc.Shift = stacked ? 0 : sc.PreviewShift >= 0 ? sc.PreviewShift : FirstCol(sc);
+                sc.Header = new RectangleF(pad + shelfX * (cellW + gap), colY, own * cellW + (own - 1) * gap, HeaderH);
                 sc.GridTop = colY + HeaderH + Theme.F(8);
                 sc.Bottom = sc.GridTop + h * Ease(sc.T);
                 colY = sc.Bottom + Theme.F(10);
@@ -419,21 +422,29 @@ namespace Vitals
         }
 
         /// <summary>How many columns a group needs: its tiles, and room for its heading.</summary>
-        int SpanOf(Section sc) { return Math.Max(OwnSpan(sc), Math.Min(cols, sc.PreviewSpan)); }
+        int SpanOf(Section sc) { return sc.PreviewSpan > 0 ? Math.Min(cols, sc.PreviewSpan) : OwnSpan(sc); }
 
-        /// <summary>A group's width from where its tiles are (a tile being dragged into another group no longer counts).</summary>
+        /// <summary>The first column a group's tiles use (empty columns left of it don't count).</summary>
+        int FirstCol(Section sc)
+        {
+            int first = int.MaxValue;
+            foreach (var t in sc.Tiles) { if (dragging && t == drag && dropSection != null && dropSection != sc) continue; first = Math.Min(first, t.Col); }
+            return first == int.MaxValue ? 0 : first;
+        }
+
+        /// <summary>A group is exactly as wide as its tiles (a tile being dragged into another group no longer counts);
+        /// an empty group is two cells wide, room for its heading.</summary>
         int OwnSpan(Section sc)
         {
-            int used = 0;
+            int used = -1, first = FirstCol(sc);
             foreach (var t in sc.Tiles) { if (dragging && t == drag && dropSection != null && dropSection != sc) continue; used = Math.Max(used, t.Col + t.W); }
-            float head = Theme.F(34) + TextRenderer.MeasureText(sc.Name ?? "", Theme.Bold(15)).Width + Theme.F(80);
-            int forName = (int)Math.Ceiling((head + gap) / (cellW + gap));
-            return Math.Max(1, Math.Min(cols, Math.Max(used, forName)));
+            if (used < 0) return Math.Min(2, cols);
+            return Math.Max(1, Math.Min(cols, used - first));
         }
 
         RectangleF CellRect(Section sc, int col, int row, int w, int h)
         {
-            return new RectangleF(pad + (sc.X0 + col) * (cellW + gap), sc.GridTop + row * (cellH + gap), w * cellW + (w - 1) * gap, h * cellH + (h - 1) * gap);
+            return new RectangleF(pad + (sc.X0 + col - sc.Shift) * (cellW + gap), sc.GridTop + row * (cellH + gap), w * cellW + (w - 1) * gap, h * cellH + (h - 1) * gap);
         }
 
         /// <summary>Puts each tile of a section at its wanted cell when that fits and is free, the rest at the first free spot.
@@ -519,7 +530,7 @@ namespace Vitals
             others.Remove(moving);
             others.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Col.CompareTo(b.Col));
             // a group keeps its width: tiles wrap inside it (the part outside groups uses the whole width)
-            int width = sc.Id.Length == 0 ? cols : Math.Min(cols, Math.Max(Math.Max(OwnSpan(sc), col + w), 1));
+            int width = sc.Id.Length == 0 ? cols : Math.Min(cols, Math.Max(Math.Max(FirstCol(sc) + OwnSpan(sc), col + w), 1));
             foreach (var o in others)
             {
                 int c = Math.Min(o.Col, Math.Max(0, width - o.W)), r = o.Row;
@@ -581,6 +592,14 @@ namespace Vitals
                 for (int r = 0; r < final[t].Y; r++) if (!u.Contains(r)) empty++;
                 final[t] = new Point(final[t].X, final[t].Y - empty);
             }
+            // a group starts at its first tile: empty columns at its left edge go
+            var firstCol = new Dictionary<Section, int>();
+            foreach (var kv in final)
+            {
+                var sc = sectionOf[kv.Key]; if (sc.Id.Length == 0) continue;
+                int f; firstCol[sc] = firstCol.TryGetValue(sc, out f) ? Math.Min(f, kv.Value.X) : kv.Value.X;
+            }
+            foreach (var t in new List<Tile>(final.Keys)) { int f; if (firstCol.TryGetValue(sectionOf[t], out f) && f > 0) final[t] = new Point(final[t].X - f, final[t].Y); }
             foreach (var t in tiles)
             {
                 if (t == removed || t.Index >= l.Count) continue;
@@ -596,9 +615,13 @@ namespace Vitals
             Dictionary<Tile, Point> place = drag != null && dropSection != null && !dropAppend
                 ? MakeRoom(dropSection, drag, dropCol, dropRow, drag.W, drag.H) : null;
             // a group the tile widens shows its new width at once, and the groups beside it move over
-            foreach (var sc in sections) sc.PreviewSpan = 0;
+            foreach (var sc in sections) { sc.PreviewSpan = 0; sc.PreviewShift = -1; }
             if (place != null && dropSection.Id.Length > 0)
-                foreach (var kv in place) dropSection.PreviewSpan = Math.Max(dropSection.PreviewSpan, kv.Value.X + (kv.Key == drag ? drag.W : kv.Key.W));
+            {
+                int lo = int.MaxValue, hi = 0;
+                foreach (var kv in place) { lo = Math.Min(lo, kv.Value.X); hi = Math.Max(hi, kv.Value.X + (kv.Key == drag ? drag.W : kv.Key.W)); }
+                dropSection.PreviewSpan = hi - lo; dropSection.PreviewShift = lo;
+            }
             Position(false);
             foreach (var t in tiles)
             {
@@ -963,11 +986,11 @@ namespace Vitals
             {
                 // the cell under the dragged tile's top-left corner, snapped to the grid
                 float x = p.X - dragOffset.X - pad - sc.X0 * (cellW + gap), y = p.Y + scroll - dragOffset.Y - sc.GridTop;
-                float fc = x / (cellW + gap), fr = y / (cellH + gap);
+                float fc = x / (cellW + gap) + sc.Shift, fr = y / (cellH + gap);
                 c = (int)Math.Round(fc); r = (int)Math.Round(fr);
                 // a little stickiness at cell borders, so the spot doesn't flicker between two cells
                 if (sc == dropSection && !dropAppend && Math.Abs(fc - dropCol) < 0.65f && Math.Abs(fr - dropRow) < 0.65f) { c = dropCol; r = dropRow; }
-                c = Math.Max(0, Math.Min(c, cols - sc.X0 - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
+                c = Math.Max(0, Math.Min(c, cols - sc.X0 + sc.Shift - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
             }
             // scroll when dragging near the top or bottom edge
             if (p.Y > VH - Theme.F(40) && scroll < contentHeight - VH) { scroll = Math.Min(contentHeight - VH, scroll + Theme.F(24)); Invalidate(); }
@@ -983,7 +1006,7 @@ namespace Vitals
             dwellTimer.Stop();
             var t = drag;
             dragging = false; drag = null;
-            foreach (var sc in sections) sc.PreviewSpan = 0;
+            foreach (var sc in sections) { sc.PreviewSpan = 0; sc.PreviewShift = -1; }
             if (t == null) return;
             t.D = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, t.R.Width, t.R.Height);   // slides from the mouse into place
             if (drop && dropSection != null && (dropSection != t.S || dropAppend || dropCol != t.Col || dropRow != t.Row))
@@ -1348,10 +1371,14 @@ namespace Vitals
             g.RotateTransform(-90 + 90 * t);
             Icons.Draw(g, "chevron", new RectangleF(-a * 1.6f, -a * 1.6f, a * 3.2f, a * 3.2f), Theme.Text2);
             g.Restore(st);
-            float x = r.X + Theme.F(34);
-            float w = Draw.Text(g, sc.Name, Theme.Bold(15), Theme.Text, x, r.Y + Theme.F(8), 0);
+            float x = r.X + Theme.F(34), room = r.Right - Theme.F(8) - x;
+            // the name first (cut with "…" when the group is narrow); the tile count and the line only where there's room
+            float w = Math.Min(Draw.Measure(g, sc.Name ?? "", Theme.Bold(15)).Width, room);
+            Draw.TextFit(g, sc.Name ?? "", Theme.Bold(15), Theme.Text, x, r.Y + Theme.F(8), room, 0);
             int n = 0; foreach (var tt in sc.Tiles) if (tt != drag) n++;
-            Draw.Text(g, n == 1 ? "1 tile" : n + " tiles", Theme.Font(12), Theme.Text3, x + w + Theme.F(10), r.Y + Theme.F(11), 0);
+            string count = n == 1 ? "1 tile" : n + " tiles";
+            if (x + w + Theme.F(10) + Draw.Measure(g, count, Theme.Font(12)).Width < r.Right - Theme.F(8))
+                Draw.Text(g, count, Theme.Font(12), Theme.Text3, x + w + Theme.F(10), r.Y + Theme.F(11), 0);
             if (r.Right - Theme.F(12) > x + w + Theme.F(80))
                 using (var pen = new Pen(Theme.A(Theme.Text3, 60), 1))
                     g.DrawLine(pen, x + w + Theme.F(80), cy, r.Right - Theme.F(12), cy);
@@ -2781,6 +2808,7 @@ namespace Vitals
             return dropSection == null ? "" : dropSection.Id + ":" + dropCol + "," + dropRow;
         }
         /// <summary>Lets go of the tile DragForTest holds (or cancels with Esc when drop is false).</summary>
+        public RectangleF TileRectForTest(string key) { var t = tiles.Find(x => x.Key == key); return t == null ? RectangleF.Empty : t.R; }
         public void EndDragForTest(bool drop) { EndDrag(drop); layoutVersion = -1; DoLayout(); }
 
         public void DropForTest(string key, int col, int row) { DropForTest(key, "", col, row); }
