@@ -238,6 +238,7 @@ namespace Vitals
             public float GridTop, Bottom;
             public int Rows;
             public int X0, Span;             // its first column and how many columns it's wide (as wide as its tiles)
+            public int PreviewSpan;          // while a tile is dragged into it: how wide it would be
             public readonly List<Tile> Tiles = new List<Tile>();
         }
 
@@ -418,10 +419,13 @@ namespace Vitals
         }
 
         /// <summary>How many columns a group needs: its tiles, and room for its heading.</summary>
-        int SpanOf(Section sc)
+        int SpanOf(Section sc) { return Math.Max(OwnSpan(sc), Math.Min(cols, sc.PreviewSpan)); }
+
+        /// <summary>A group's width from where its tiles are (a tile being dragged into another group no longer counts).</summary>
+        int OwnSpan(Section sc)
         {
             int used = 0;
-            foreach (var t in sc.Tiles) used = Math.Max(used, t.Col + t.W);
+            foreach (var t in sc.Tiles) { if (dragging && t == drag && dropSection != null && dropSection != sc) continue; used = Math.Max(used, t.Col + t.W); }
             float head = Theme.F(34) + TextRenderer.MeasureText(sc.Name ?? "", Theme.Bold(15)).Width + Theme.F(80);
             int forName = (int)Math.Ceiling((head + gap) / (cellW + gap));
             return Math.Max(1, Math.Min(cols, Math.Max(used, forName)));
@@ -515,7 +519,7 @@ namespace Vitals
             others.Remove(moving);
             others.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Col.CompareTo(b.Col));
             // a group keeps its width: tiles wrap inside it (the part outside groups uses the whole width)
-            int width = sc.Id.Length == 0 ? cols : Math.Min(cols, Math.Max(Math.Max(sc.Span, col + w), 1));
+            int width = sc.Id.Length == 0 ? cols : Math.Min(cols, Math.Max(Math.Max(OwnSpan(sc), col + w), 1));
             foreach (var o in others)
             {
                 int c = Math.Min(o.Col, Math.Max(0, width - o.W)), r = o.Row;
@@ -591,6 +595,11 @@ namespace Vitals
         {
             Dictionary<Tile, Point> place = drag != null && dropSection != null && !dropAppend
                 ? MakeRoom(dropSection, drag, dropCol, dropRow, drag.W, drag.H) : null;
+            // a group the tile widens shows its new width at once, and the groups beside it move over
+            foreach (var sc in sections) sc.PreviewSpan = 0;
+            if (place != null && dropSection.Id.Length > 0)
+                foreach (var kv in place) dropSection.PreviewSpan = Math.Max(dropSection.PreviewSpan, kv.Value.X + (kv.Key == drag ? drag.W : kv.Key.W));
+            Position(false);
             foreach (var t in tiles)
             {
                 if (t == drag) continue;
@@ -916,13 +925,29 @@ namespace Vitals
         }
 
         /// <summary>The part of the dashboard at a height (content coordinates).</summary>
-        Section SectionAt(float x, float y)
+        /// <summary>The part a dragged tile goes into, from where its left edge is (content x) and the mouse's height.
+        /// A tile whose left edge sits on a group, or just past its right edge (less than a third of a cell into the next
+        /// group, or in the empty space right of it), goes into that group, which then grows wider.</summary>
+        Section SectionAt(float xLeft, float y)
         {
-            Section best = sections[0]; float bestTop = float.MinValue;
-            int c = (int)Math.Floor((x - pad) / (cellW + gap));
+            float fc = (xLeft - pad) / (cellW + gap);
+            Section pick = null, widen = null;
             foreach (var sc in sections)
             {
-                if (sc.Id.Length > 0 && (c < sc.X0 || c >= sc.X0 + sc.Span)) continue;     // another column
+                if (sc.Id.Length == 0) continue;
+                float top = sc.Header.Y - Theme.F(6), bottom = Math.Max(sc.Bottom, sc.GridTop + cellH) + Theme.F(10);
+                if (y < top || y >= bottom || fc < sc.X0 - 0.5f) continue;                  // not in its band, or left of it
+                if (fc < sc.X0 + sc.Span - 0.15f) { if (pick == null || sc.X0 < pick.X0) pick = sc; }   // on it (the left one wins at a border)
+                else if (widen == null || sc.X0 > widen.X0) widen = sc;                     // right of it: the nearest one to the left
+            }
+            if (pick != null) return pick;
+            if (widen != null) return widen;
+            // not beside any group: the part whose top is the last one above the mouse, in that column
+            Section best = sections[0]; float bestTop = float.MinValue;
+            int c = (int)Math.Floor(fc + 0.5f);
+            foreach (var sc in sections)
+            {
+                if (sc.Id.Length > 0 && (c < sc.X0 || c >= sc.X0 + sc.Span)) continue;
                 float top = sc.Header.IsEmpty ? sc.GridTop : sc.Header.Y;
                 if (y >= top - Theme.F(6) && top >= bestTop) { best = sc; bestTop = top; }
             }
@@ -931,7 +956,7 @@ namespace Vitals
 
         void MoveDragged(Point p)
         {
-            var sc = SectionAt(p.X, p.Y + scroll);
+            var sc = SectionAt(p.X - dragOffset.X, p.Y + scroll);
             bool append = sc.Collapsed || sc.T < 0.5f;
             int c = 0, r = 0;
             if (!append)
@@ -958,6 +983,7 @@ namespace Vitals
             dwellTimer.Stop();
             var t = drag;
             dragging = false; drag = null;
+            foreach (var sc in sections) sc.PreviewSpan = 0;
             if (t == null) return;
             t.D = new RectangleF(mouse.X - dragOffset.X, mouse.Y + scroll - dragOffset.Y, t.R.Width, t.R.Height);   // slides from the mouse into place
             if (drop && dropSection != null && (dropSection != t.S || dropAppend || dropCol != t.Col || dropRow != t.Row))
@@ -2739,6 +2765,23 @@ namespace Vitals
         public bool AddableForTest(string key) { var t = Make(key + "|s"); return t != null && t.Available(hub); }
         public void AddForTest(string key) { layoutVersion = -1; DoLayout(); AddTile(key); layoutVersion = -1; DoLayout(); }
         public bool ShowsForTest(string key) { foreach (var t in tiles) if (t.Key == key) return true; return false; }
+
+        /// <summary>Drags a tile with the mouse so its left edge sits at a (fractional) column and its top on a row of a group,
+        /// and leaves it held there; returns where it would land, "group:col,row".</summary>
+        public string DragForTest(string key, float fcLeft, string group, int row)
+        {
+            var t = tiles.Find(x => x.Key == key);
+            var start = new Point((int)(t.R.X + 10), (int)(t.R.Y - scroll + 10));
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, start.X, start.Y, 0));
+            var g = sections.Find(x => x.Id == group) ?? sections[0];
+            float ex = pad + fcLeft * (cellW + gap) + 10, ey = g.GridTop + row * (cellH + gap) - scroll + 10;
+            for (int k = 1; k <= 8; k++)
+                OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, (int)(start.X + (ex - start.X) * k / 8), (int)(start.Y + (ey - start.Y) * k / 8), 0));
+            if (dragging) Preview();
+            return dropSection == null ? "" : dropSection.Id + ":" + dropCol + "," + dropRow;
+        }
+        /// <summary>Lets go of the tile DragForTest holds (or cancels with Esc when drop is false).</summary>
+        public void EndDragForTest(bool drop) { EndDrag(drop); layoutVersion = -1; DoLayout(); }
 
         public void DropForTest(string key, int col, int row) { DropForTest(key, "", col, row); }
 

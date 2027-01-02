@@ -61,6 +61,7 @@ namespace Vitals
             Section("Each reading shown once"); OnceTests();
             Section("Groups side by side, scaling to the window"); ScaleTests();
             Section("Groups in columns, like the Windows 8 Start screen"); ColumnTests();
+            Section("Widening a group by dragging past its edge"); WidenTests();
             Section("Minimize to tray, Dash mode"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
@@ -1098,6 +1099,36 @@ namespace Vitals
             var after = dash.CellsForTest(); bool same = true; string diff = "";
             foreach (var kv in preview) if (after[kv.Key] != kv.Value) { same = false; diff += kv.Key + " " + kv.Value + "→" + after[kv.Key] + " "; }
             Check(same, "letting go puts every tile where the preview showed it " + diff);
+        }
+
+        static void WidenTests()
+        {
+            var cfg = new Config();
+            cfg.groups.Add(Config.Group("g1", "CPU", false));
+            cfg.groups.Add(Config.Group("g2", "Other", false));
+            cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s|0,0|g1", "gauge:CpuTemp|s|1,0|g1", "gauge:CpuClock|s|2,0|g1", "gauge:CpuPower|s|3,0|g1",
+                "gauge:MemLoad|s|0,0|g2", "gauge:GpuLoad|s|1,0|g2", "gauge:GpuPower|s|0,1|g2" });
+            var hub = new Hub(cfg); hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub); dash.Width = 1600; dash.Height = 900; dash.CreateControl(); dash.Placed(1600);
+            Func<string, int[]> H = id => Array.ConvertAll(dash.HeaderForTest(id).Split(','), int.Parse);
+            int[] g1 = H("g1"), g2 = H("g2");
+            Check(g1[1] == g2[1] && g2[0] > g1[0], "two groups side by side, the first 4 tiles wide");
+            // a tile from the group beside it, put just past the first group's right edge
+            string at = dash.DragForTest("gauge:GpuLoad", 3.75f, "g1", 0);
+            Check(at == "g1:4,0", "a tile just past a group's right edge goes into that group, as a fifth column: " + at);
+            int[] g2mid = H("g2");
+            Check(g2mid[0] > g2[0], "while it's held there, the group beside it moves over: " + g2[0] + " → " + g2mid[0]);
+            dash.EndDragForTest(true);
+            var cells = dash.CellsForTest();
+            Check(cells["gauge:GpuLoad"] == new Point(4, 0) && dash.GroupOfForTest("gauge:GpuLoad") == "g1", "let go, it stays there: 5 tiles in a row");
+            Check(H("g1")[2] > g1[2] && H("g2")[0] == g2mid[0], "the group is wider, and the one beside it is where the preview showed it");
+            // a tile from inside the group, into the empty space far right of both groups
+            at = dash.DragForTest("gauge:CpuLoad", 5.4f, "g1", 0);
+            Check(at.StartsWith("g2:"), "a tile whose left edge is on the next group goes into that group: " + at);
+            dash.EndDragForTest(false);
+            Check(dash.CellsForTest()["gauge:CpuLoad"] == new Point(0, 0), "Esc puts it back");
+            dash.Placed(700);
+            Check(H("g2")[1] > H("g1")[1], "a window too narrow for both moves the second group to the next row");
         }
 
         static void ScaleTests()
