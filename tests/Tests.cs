@@ -63,6 +63,7 @@ namespace Vitals
             Section("Groups in columns, like the Windows 8 Start screen"); ColumnTests();
             Section("Widening a group by dragging past its edge"); WidenTests();
             Section("Groups only as wide as their tiles"); FitTests();
+            Section("Scale to window: no gap after moving a group"); ScaleGapTests();
             Section("Minimize to tray, Dash mode"); TrayTests();
             Section("Processes: apps, background and groups"); ProcessGroupTests();
             Section("Processes: rows that don't jump around"); SteadyTests();
@@ -1156,6 +1157,32 @@ namespace Vitals
             Check(cells["gauge:GpuLoad"] == new Point(0, 0) && cells["gauge:GpuPower"] == new Point(1, 0), "and the saved columns start at 0: " + cells["gauge:GpuLoad"] + " " + cells["gauge:GpuPower"]);
         }
 
+        static void ScaleGapTests()
+        {
+            // Mike's case: two groups side by side, Scale to window on Width, the second moved beneath the first, then a resize
+            var cfg = new Config { scaleMode = 1, scaleCols = 8 };
+            cfg.groups.Add(Config.Group("g1", "CPU", false));
+            cfg.groups.Add(Config.Group("g2", "Other", false));
+            cfg.tiles.AddRange(new[] { "gauge:CpuLoad|s|0,0|g1", "gauge:CpuTemp|s|1,0|g1", "gauge:CpuClock|s|2,0|g1", "gauge:CpuPower|s|3,0|g1",
+                "gauge:MemLoad|s|0,0|g2", "gauge:GpuLoad|s|1,0|g2", "gauge:GpuPower|s|2,0|g2", "gauge:Battery|s|3,0|g2" });
+            var hub = new Hub(cfg); hub.Apply(Sample(), 0);
+            var dash = new Dashboard(hub); dash.Width = 1600; dash.Height = 900; dash.CreateControl(); dash.Placed(1600);
+            Func<float> gapRight = () => 1600 - dash.TilesRightForTest;
+            Check(gapRight() < 60, "side by side, the two groups fill the width: " + (int)gapRight() + " px left on the right");
+            dash.PlaceGroupForTest("g2", "g1", 'b');
+            dash.Placed(1600);
+            Check(gapRight() < 60, "moved beneath, the tiles still fill the width (no gap where the group was): " + (int)gapRight() + " px");
+            dash.Placed(1100);
+            Check(1100 - dash.TilesRightForTest < 60 && Config.GroupBelow(cfg.groups[1]), "after a resize too, and the group stays beneath: " + (int)(1100 - dash.TilesRightForTest) + " px");
+            dash.PlaceGroupForTest("g2", "g1", 'r');
+            dash.Placed(1100);
+            int[] a1 = Array.ConvertAll(dash.HeaderForTest("g1").Split(','), int.Parse), a2 = Array.ConvertAll(dash.HeaderForTest("g2").Split(','), int.Parse);
+            Check(a1[1] == a2[1] && 1100 - dash.TilesRightForTest < 60, "moved back beside it, both fit side by side again, smaller");
+            string at = dash.DragForTest("gauge:Battery", (a2[0] + a2[2] - 18) / (float)(a1[2] / 4.0) - 0.4f, "g2", 0);
+            dash.EndDragForTest(true);
+            Check(dash.CellsForTest()["gauge:Battery"].X >= 3 && at.StartsWith("g2:"), "a tile dragged past the right edge still adds a column: " + at);
+        }
+
         static void ScaleTests()
         {
             var cfg = new Config();
@@ -1184,9 +1211,9 @@ namespace Vitals
             dash.Placed(1400);
             int fixedCols = cfg.scaleCols;
             Check(fixedCols == colsOff, "turning it on keeps the columns the window has (" + fixedCols + ")");
-            var at1400 = dash.Placed(1400);
+            var at1400 = dash.Placed(1400); int cols1400 = dash.ColumnsForTest;
             var at700 = dash.Placed(700);
-            Check(string.Join(" ", at1400.ToArray()) == string.Join(" ", at700.ToArray()) && dash.ColumnsForTest == fixedCols, "Width: every tile keeps its place at half the width");
+            Check(string.Join(" ", at1400.ToArray()) == string.Join(" ", at700.ToArray()) && dash.ColumnsForTest == cols1400, "Width: every tile keeps its place at half the width");
             Check(dash.ScaleForTest < 0.6f && dash.ScaleForTest > 0.4f, "and is drawn about half the size (" + dash.ScaleForTest.ToString("0.00") + ")");
             cfg.scaleMode = 2;
             dash.Height = 300;

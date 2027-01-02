@@ -99,6 +99,7 @@ namespace Vitals
         // Everything inside works in those layout units; the mouse is divided by K on the way in.
         float K = 1, VW, VH;
         int ScaleMode { get { return snapshot && fitPage ? 0 : hub.Cfg.scaleMode; } }
+        bool Scaling { get { return ScaleMode != 0 && !(snapshot && phonePage); } }
         bool snapshot;          // drawing a picture for the shared web page
         bool fitPage;           // that picture is for a page too small for the PC's scale setting (a phone): reflow instead
         bool phonePage;         // a phone, upright or sideways: its own even number of columns, filled in reading order
@@ -329,6 +330,13 @@ namespace Vitals
             cols = fixedCols > 0 ? fixedCols : Math.Max(2, (int)((W + gap) / (Theme.F(150) + gap)));
             if (snapshot && phonePage && cols > 2 && cols % 2 == 1) cols--;     // wide and big tiles pair up, so no column is left over
             cellW = (W - gap * (cols - 1)) / cols;
+            if (Scaling)
+            {
+                // scaled: rows as long as the tiles make them, plus one free column to drag a tile into (the window never rearranges anything)
+                int need = 0;
+                foreach (var e in cfgTiles) { int c, r; if (Config.PlaceOf(e, out c, out r)) need = Math.Max(need, c + Cols(Config.SizeOf(e))); }
+                cols = Math.Min(60, Math.Max(cols, need) + 1);
+            }
             cellH = Math.Max(Theme.F(164), Math.Min(Theme.F(196), cellW * 1.0f));
             foreach (var sc in sections)
             {
@@ -388,7 +396,7 @@ namespace Vitals
                         span = SpanOf(sc);
                         for (int j = si + 1; j < sections.Count && sections[j].Below; j++) span = Math.Max(span, SpanOf(sections[j]));
                     }
-                    if (shelfX > 0 && shelfX + span > cols) { shelfX = 0; shelfY = shelfBottom; }     // no room: the next row of columns
+                    if (!Scaling && shelfX > 0 && shelfX + span > cols) { shelfX = 0; shelfY = shelfBottom; }     // no room: the next row of columns (scaled, they all fit)
                     colSpan = span; colY = shelfY;
                 }
                 int own = stacked ? cols : Math.Min(colSpan, SpanOf(sc));      // stacked groups keep their own width; the column is the widest
@@ -402,6 +410,19 @@ namespace Vitals
                 y = shelfBottom;
             }
             contentHeight = Math.Max(y, shelfBottom) + pad;
+            if (Scaling && !dragging && dragGroup == null)
+            {
+                // scaled to the columns the tiles really use (at least 4, so a lone tile doesn't grow huge); held still while dragging
+                int used = 0;
+                foreach (var sc in sections)
+                {
+                    if (sc.Id.Length > 0) { if (!sc.Header.IsEmpty) used = Math.Max(used, sc.X0 + sc.Span); }
+                    else foreach (var t in sc.Tiles) used = Math.Max(used, t.Col + t.W);
+                }
+                used = Math.Max(4, used);
+                VW = pad * 2 + used * cellW + (used - 1) * gap;
+                if (!banner.IsEmpty) banner.Width = VW - pad * 2;
+            }
             if (tiles.Count == 0 && sections.Count == 1) contentHeight = gridTop + Theme.F(80);
             UpdateK();
             foreach (var t in tiles) t.R = CellRect(t.S, t.Col, t.Row, t.W, t.H);
@@ -990,7 +1011,7 @@ namespace Vitals
                 c = (int)Math.Round(fc); r = (int)Math.Round(fr);
                 // a little stickiness at cell borders, so the spot doesn't flicker between two cells
                 if (sc == dropSection && !dropAppend && Math.Abs(fc - dropCol) < 0.65f && Math.Abs(fr - dropRow) < 0.65f) { c = dropCol; r = dropRow; }
-                c = Math.Max(0, Math.Min(c, cols - sc.X0 + sc.Shift - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
+                c = Math.Max(0, Math.Min(c, (Scaling ? cols : cols - sc.X0 + sc.Shift) - drag.W)); r = Math.Max(0, Math.Min(r, sc.Rows));
             }
             // scroll when dragging near the top or bottom edge
             if (p.Y > VH - Theme.F(40) && scroll < contentHeight - VH) { scroll = Math.Min(contentHeight - VH, scroll + Theme.F(24)); Invalidate(); }
@@ -2797,17 +2818,20 @@ namespace Vitals
         /// and leaves it held there; returns where it would land, "group:col,row".</summary>
         public string DragForTest(string key, float fcLeft, string group, int row)
         {
+            Position(true);      // tiles where they are drawn (no animation runs in the tests)
             var t = tiles.Find(x => x.Key == key);
-            var start = new Point((int)(t.R.X + 10), (int)(t.R.Y - scroll + 10));
+            var start = new Point((int)((t.R.X + 10) * K), (int)((t.R.Y - scroll + 10) * K));     // the mouse is in window pixels
             OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, start.X, start.Y, 0));
             var g = sections.Find(x => x.Id == group) ?? sections[0];
-            float ex = pad + fcLeft * (cellW + gap) + 10, ey = g.GridTop + row * (cellH + gap) - scroll + 10;
+            float ex = (pad + fcLeft * (cellW + gap) + 10) * K, ey = (g.GridTop + row * (cellH + gap) - scroll + 10) * K;
             for (int k = 1; k <= 8; k++)
                 OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, (int)(start.X + (ex - start.X) * k / 8), (int)(start.Y + (ey - start.Y) * k / 8), 0));
             if (dragging) Preview();
             return dropSection == null ? "" : dropSection.Id + ":" + dropCol + "," + dropRow;
         }
         /// <summary>Lets go of the tile DragForTest holds (or cancels with Esc when drop is false).</summary>
+        /// <summary>How far right the tiles reach on screen, and the window's width.</summary>
+        public float TilesRightForTest { get { float r = 0; foreach (var t in tiles) r = Math.Max(r, t.R.Right * K); return r; } }
         public RectangleF TileRectForTest(string key) { var t = tiles.Find(x => x.Key == key); return t == null ? RectangleF.Empty : t.R; }
         public void EndDragForTest(bool drop) { EndDrag(drop); layoutVersion = -1; DoLayout(); }
 
